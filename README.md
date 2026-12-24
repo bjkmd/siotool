@@ -422,13 +422,6 @@ The journey jobs test a public demo shop that this repository does not
 control. A red job can be the shop having a slow minute, which is what a
 budget is there to show: look at the report before blaming the code.
 
-## Background
-
-The first version of this repository was the demo for a public talk about UI
-performance testing with sitespeed.io in 2021. Version 2 is a rewrite for
-sitespeed.io 44: ES modules and the current scripting API, the budget metrics
-plugin, network profiles and the monitoring stack.
-
 ## License
 
 [MIT](LICENSE)
