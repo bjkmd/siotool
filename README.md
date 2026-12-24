@@ -20,7 +20,7 @@ executed with 4x CPU throttling to simulate a regression._
 
 | | |
 |---|---|
-| **Journeys as code** | A test reads like the user story: `step('09_CartPage_full', () => product.openCart())`. Page objects hide the selectors, every action is logged, a failed action stores a screenshot and stops the journey. |
+| **Journeys as code** | A test reads like the user story: `step('09_CartPage_full', () => productPage.openCart())`. Page objects hide the selectors, every action is logged, a failed action stores a screenshot and stops the journey. |
 | **In-page measurements** | Opening a dialog or filtering a list never shows up in navigation metrics. `timeUntilSettled` measures it inside the page with a `MutationObserver` and the User Timing API. |
 | **Budgets per network profile** | `PROFILE=4g` selects the throttling config and the matching budget file. One parameter for the CI job. |
 | **Budget metrics plugin** | sitespeed.io checks the budget but only reports it in HTML/JUnit. `plugins/budget-metrics` publishes value, limit and distance for every rule to Graphite/Prometheus. |
@@ -96,15 +96,17 @@ test/                     unit tests
 // journeys/demoblaze.mjs
 export default async function demoblazeJourney(context, commands) {
   const step = createStep(context, commands);
-  const landing = new LandingPage(context, commands);
+  const landingPage = new LandingPage(context, commands);
+  const homePage = new HomePage(context, commands);
+  const cartPage = new CartPage(context, commands);
 
-  await step('01_LandingPage', () => landing.open());
-  const emptyCart = await step('02_CartPage_empty', () => landing.openCart());
-  const home = await step('03_HomePage', () => emptyCart.openHome());
+  await step('01_LandingPage', () => landingPage.open());
+  await step('02_CartPage_empty', () => landingPage.openCart());
+  await step('03_HomePage', () => cartPage.openHome());
 
-  await step('04_HomePage_ContactForm', () => home.openContactForm(), { inPage: true });
-  await home.closeContactForm();
-  await step('05_HomePage_Laptops', () => home.openCategory('Laptops'));
+  await step('04_HomePage_ContactForm', () => homePage.openContactForm(), { inPage: true });
+  await homePage.closeContactForm();
+  await step('05_HomePage_Laptops', () => homePage.openCategory('Laptops'));
   // ...
 }
 ```
@@ -113,8 +115,9 @@ export default async function demoblazeJourney(context, commands) {
   page. The alias is its name in the report, in the budget file, in the
   Graphite key and on the heatmap. If the action throws, the measurement is
   closed as an error, the journey stops and the run fails.
-- **Page objects** ([lib/pages/demoblaze.mjs](lib/pages/demoblaze.mjs)) return
-  the page the browser ends up on, so the test has no selectors in it.
+- **Page objects** ([lib/pages/demoblaze.mjs](lib/pages/demoblaze.mjs)): one
+  class per page, one method per thing a user can do there, so the journey
+  has no selectors in it.
 - **`Actions`** ([lib/actions.mjs](lib/actions.mjs)) wraps the browsertime
   commands: one log line per action with the page object that issued it. When
   an action fails, a screenshot of that moment is stored with the result

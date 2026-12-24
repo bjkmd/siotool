@@ -1,5 +1,5 @@
 import { createStep } from '../lib/journey.mjs';
-import { LandingPage } from '../lib/pages/demoblaze.mjs';
+import { CartPage, HomePage, LandingPage, ProductPage } from '../lib/pages/demoblaze.mjs';
 
 /**
  * Browse the shop, put one product of every category in the cart and remove
@@ -10,35 +10,39 @@ import { LandingPage } from '../lib/pages/demoblaze.mjs';
  */
 export default async function demoblazeJourney(context, commands) {
   const step = createStep(context, commands);
-  const landing = new LandingPage(context, commands);
+
+  const landingPage = new LandingPage(context, commands);
+  const homePage = new HomePage(context, commands);
+  const productPage = new ProductPage(context, commands);
+  const cartPage = new CartPage(context, commands);
 
   // Only stops when sitespeed.io is started with --debug (not in Docker).
   await commands.debug.breakpoint('before journey');
 
-  await step('01_LandingPage', () => landing.open());
-  const emptyCart = await step('02_CartPage_empty', () => landing.openCart());
-  const home = await step('03_HomePage', () => emptyCart.openHome());
+  await step('01_LandingPage', () => landingPage.open());
+  await step('02_CartPage_empty', () => landingPage.openCart());
+  await step('03_HomePage', () => cartPage.openHome());
 
   // In-page interactions: the URL stays the same and no document is loaded.
-  await step('04_HomePage_ContactForm', () => home.openContactForm(), {
+  await step('04_HomePage_ContactForm', () => homePage.openContactForm(), {
     inPage: true // opens without a single request
   });
-  await home.closeContactForm();
-  await step('05_HomePage_Laptops', () => home.openCategory('Laptops'));
-  await step('06_HomePage_Monitors', () => home.openCategory('Monitors'));
-  await step('07_HomePage_Phones', () => home.openCategory('Phones'));
+  await homePage.closeContactForm();
+  await step('05_HomePage_Laptops', () => homePage.openCategory('Laptops'));
+  await step('06_HomePage_Monitors', () => homePage.openCategory('Monitors'));
+  await step('07_HomePage_Phones', () => homePage.openCategory('Phones'));
 
-  let product = await step('08_ProductPage', () => home.openFirstProduct());
+  await step('08_ProductPage', () => homePage.openFirstProduct());
 
   // Not measured: fill the cart so the next steps measure a cart with content.
   for (const category of ['Laptops', 'Monitors', 'Phones']) {
-    const shop = await product.openHome();
-    await shop.openCategory(category);
-    product = await shop.openFirstProduct();
-    await product.addToCart();
+    await productPage.openHome();
+    await homePage.openCategory(category);
+    await homePage.openFirstProduct();
+    await productPage.addToCart();
   }
 
-  const cart = await step('09_CartPage_full', () => product.openCart());
-  await step('10_CartPage_delete_1', () => cart.deleteFirstItem());
-  await step('11_CartPage_delete_2', () => cart.deleteFirstItem());
+  await step('09_CartPage_full', () => productPage.openCart());
+  await step('10_CartPage_delete_1', () => cartPage.deleteFirstItem());
+  await step('11_CartPage_delete_2', () => cartPage.deleteFirstItem());
 }
