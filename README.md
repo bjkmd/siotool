@@ -67,8 +67,9 @@ MONITORING=1 ./scripts/run.sh        # repeat a few times to get a history
 
 Then open Grafana at <http://localhost:3000> (the dashboard is the home page).
 
-Without Docker: `npm ci && RUNNER=npm ./scripts/run.sh` uses a local Chrome.
-Video and visual metrics then need ffmpeg and the
+Without Docker: `RUNNER=npm ./scripts/run.sh` starts the same sitespeed.io
+version through `npx` and uses your local Chrome. Video and visual metrics
+then need ffmpeg and the
 [visual metrics dependencies](https://www.sitespeed.io/documentation/sitespeed.io/installation/).
 
 ## Repository layout

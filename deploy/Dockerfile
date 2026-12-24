@@ -4,7 +4,8 @@
 #
 #   docker build -f deploy/Dockerfile -t siotool .
 #   docker run --rm --shm-size 2g siotool journeys/demoblaze.mjs --config config/native.json
-FROM sitespeedio/sitespeed.io:44.7.0
+ARG SITESPEED_VERSION=44.7.0
+FROM sitespeedio/sitespeed.io:${SITESPEED_VERSION}
 
 WORKDIR /sitespeed.io
 COPY config/ config/

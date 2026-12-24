@@ -21,8 +21,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # The checks do not need the browser drivers that sitespeed.io downloads on install.
-      - run: npm ci --ignore-scripts
+      - run: npm ci
       - run: npm run lint
       - run: npm test
       - name: Check Prometheus alert rules

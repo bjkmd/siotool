@@ -17,7 +17,8 @@ PROFILE="${PROFILE:-native}"
 TEST="${TEST:-journeys/demoblaze.mjs}"
 SLUG="${SLUG:-demoblaze}"
 RUNNER="${RUNNER:-docker}"
-IMAGE="${IMAGE:-sitespeedio/sitespeed.io:44.7.0}"
+SITESPEED_VERSION="${SITESPEED_VERSION:-44.7.0}"
+IMAGE="${IMAGE:-sitespeedio/sitespeed.io:${SITESPEED_VERSION}}"
 MONITORING="${MONITORING:-0}"
 
 if [[ ! -f "config/${PROFILE}.json" ]]; then
@@ -59,5 +60,5 @@ fi
 if [[ "$RUNNER" == docker ]]; then
   exec docker run "${docker_args[@]}" "$IMAGE" "${args[@]}" "$@"
 else
-  exec npx sitespeed.io "${args[@]}" "$@"
+  exec npx --yes "sitespeed.io@${SITESPEED_VERSION}" "${args[@]}" "$@"
 fi
