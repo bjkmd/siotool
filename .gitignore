@@ -1,4 +1,7 @@
 node_modules/
-sitespeed-result/
+# The folder itself is committed (.gitkeep): the compose file mounts it, and
+# Docker would create a missing folder as root.
+sitespeed-result/*
+!sitespeed-result/.gitkeep
 *.log
 .DS_Store

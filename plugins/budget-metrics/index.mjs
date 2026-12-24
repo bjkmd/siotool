@@ -6,9 +6,10 @@ const NAME = 'budgetmetrics';
  * sitespeed.io plugin that publishes the performance budget as metrics.
  *
  * The built in budget plugin verifies every page against the budget file and
- * hands the outcome to the HTML report, JUnit/TAP files and the exit code.
- * It never reaches the time series database, so a dashboard cannot show how
- * close a page is to its budget. This plugin closes that gap:
+ * hands the outcome to the HTML report, JUnit/TAP/JSON files, the webhook
+ * plugin and the exit code. It never reaches the time series database, so a
+ * dashboard cannot show how close a page is to its budget over time. This
+ * plugin closes that gap:
  *
  *   budget plugin --(budget.result)--> this plugin --(budget.pageSummary)--> graphite plugin
  *
@@ -33,10 +34,8 @@ const NAME = 'budgetmetrics';
  * image straight from a mounted folder, no `npm install` required.
  */
 export default class BudgetMetricsPlugin {
-  constructor(options, context, queue) {
+  constructor(options, context) {
     this.options = options;
-    this.context = context;
-    this.queue = queue;
     this.make = context.messageMaker(NAME).make;
     this.log = context.getLogger(`sitespeedio.plugin.${NAME}`);
     /** page alias or URL as used by the budget plugin -> { url, group } */

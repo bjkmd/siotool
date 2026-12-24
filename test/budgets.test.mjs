@@ -4,21 +4,30 @@ import { test } from 'node:test';
 
 /**
  * sitespeed.io matches a budget to a page by its alias and stays silent when
- * nothing matches. A renamed measurement would lose its budget without anybody
- * noticing, so the names in the journey and in the budget files are checked
+ * nothing matches; a user timing that does not exist is only a line in the
+ * log. A renamed measurement or timing would lose its budget without anybody
+ * noticing, so the names in the code and in the budget files are checked
  * against each other here.
  */
 
 const root = new URL('../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
 
-const journey = read('journeys/demoblaze.mjs');
-const measurements = [...journey.matchAll(/measure\.start\(\s*'([^']+)'/g)].map(match => match[1]);
+const sources = folder =>
+  readdirSync(new URL(folder, root))
+    .filter(name => name.endsWith('.mjs'))
+    .map(name => read(folder + name))
+    .join('\n');
+
+/** Every commands.measure.start('<name>') of every journey. */
+const measurements = [...sources('journeys/').matchAll(/measure\.start\(\s*'([^']+)'/g)].map(match => match[1]);
+/** Every timeUntilSettled('<name>', ...) of the page objects. */
+const userTimings = [...sources('lib/pages/').matchAll(/timeUntilSettled\(\s*'([^']+)'/g)].map(match => match[1]);
 
 const budgetFiles = readdirSync(new URL('budgets/', root)).filter(name => name.endsWith('.json'));
 const budgetTypes = new Set(['timings', 'requests', 'transferSize', 'contentSize', 'usertimings', 'googleWebVitals']);
 
-test('the journey has measurements with unique names', () => {
+test('the journeys have measurements with unique names', () => {
   assert.ok(measurements.length > 0);
   assert.deepEqual(measurements, [...new Set(measurements)]);
 });
@@ -46,6 +55,14 @@ for (const file of budgetFiles) {
     const pages = Object.keys(budget).filter(key => !budgetTypes.has(key));
     for (const page of pages) {
       assert.ok(measurements.includes(page), `${page} is not a measurement of the journey`);
+    }
+  });
+
+  test(`${file}: every user timing with a budget is measured by a page object`, () => {
+    const budgeted = Object.values(groups).flatMap(group => Object.keys(group.usertimings ?? {}));
+    assert.ok(budgeted.length > 0);
+    for (const name of budgeted) {
+      assert.ok(userTimings.includes(name), `no page object measures ${name}`);
     }
   });
 }

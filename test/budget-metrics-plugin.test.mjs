@@ -14,7 +14,7 @@ function setup(options) {
     getLogger: () => ({ info() {}, warn: (...args) => warnings.push(args) })
   };
   const queue = { postMessage: message => posted.push(message) };
-  const plugin = new BudgetMetricsPlugin(options, context, queue);
+  const plugin = new BudgetMetricsPlugin(options, context);
   plugin.open();
   return { plugin, queue, posted, warnings };
 }
@@ -49,6 +49,7 @@ test('publishes one budget.pageSummary per page with the fields Graphite builds 
   assert.equal(posted.length, 1);
   const [message] = posted;
   assert.equal(message.type, 'budget.pageSummary');
+  assert.equal(message.source, 'budgetmetrics');
   assert.equal(message.url, url);
   assert.equal(message.group, 'shop_example');
 

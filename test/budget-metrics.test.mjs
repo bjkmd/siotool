@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import BudgetMetricsPlugin from '../plugins/budget-metrics/index.mjs';
 import {
   diffPercent,
   metricsForItem,
@@ -98,56 +97,4 @@ test('metricsPerPage merges working and failing rules per page', () => {
 test('metricsPerPage copes with an empty result', () => {
   assert.deepEqual(metricsPerPage(undefined), {});
   assert.deepEqual(metricsPerPage({ working: {}, failing: {} }), {});
-});
-
-function createPlugin(options) {
-  const posted = [];
-  const context = {
-    messageMaker: source => ({
-      make: (type, data, extras) => ({ source, type, data, ...extras })
-    }),
-    getLogger: () => ({ info() {}, warn() {} })
-  };
-  const queue = { postMessage: message => posted.push(message) };
-  return { plugin: new BudgetMetricsPlugin(options, context, queue), queue, posted };
-}
-
-test('the plugin posts one budget.pageSummary per page that Graphite can route', () => {
-  const { plugin, queue, posted } = createPlugin({
-    browser: 'chrome',
-    budget: {},
-    browsertime: { connectivity: { profile: '4g' } }
-  });
-  const landing = 'https://www.example.com/';
-  const product = 'https://www.example.com/prod.html?id=1';
-
-  plugin.processMessage({ type: 'browsertime.alias', url: landing, data: '01_LandingPage' }, queue);
-  plugin.processMessage({ type: 'browsertime.alias', url: product, data: '07_ProductPage' }, queue);
-  plugin.processMessage({ type: 'browsertime.pageSummary', url: landing, group: 'www.example.com' }, queue);
-  plugin.processMessage({ type: 'browsertime.pageSummary', url: product, group: 'www.example.com' }, queue);
-  plugin.processMessage({ type: 'budget.result', data: budgetResult }, queue);
-
-  assert.equal(posted.length, 2);
-  const [first, second] = posted;
-  assert.equal(first.type, 'budget.pageSummary');
-  assert.equal(first.source, 'budgetmetrics');
-  // url and group are what the Graphite plugin turns into <group>.<page alias>.
-  assert.equal(first.url, landing);
-  assert.equal(first.group, 'www.example.com');
-  assert.equal(first.data.chrome['4g'].timings.TTFB.diffPercent, 20);
-  assert.equal(second.url, product);
-  assert.equal(second.data.chrome['4g'].timings.Largest_Contentful_Paint.passed, 0);
-});
-
-test('the plugin prefers the connectivity alias and skips pages it never saw', () => {
-  const { plugin, queue, posted } = createPlugin({
-    browser: 'firefox',
-    budget: {},
-    browsertime: { connectivity: { profile: 'custom', alias: 'LTE 1' } }
-  });
-  plugin.processMessage({ type: 'browsertime.pageSummary', url: '07_ProductPage', group: 'shop' }, queue);
-  plugin.processMessage({ type: 'budget.result', data: budgetResult }, queue);
-
-  assert.equal(posted.length, 1);
-  assert.deepEqual(Object.keys(posted[0].data.firefox), ['LTE_1']);
 });

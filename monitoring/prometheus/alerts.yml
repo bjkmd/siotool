@@ -4,36 +4,43 @@
 groups:
   - name: performance-budget
     rules:
-      # Same threshold as the red cells of the heatmap: more than 20 % over
-      # budget, in every run of the last two and a half hours. With hourly runs
-      # that is three runs in a row, and the alert fires 30 minutes after the
-      # third one, so a single noisy run does not alert anybody.
+      # A rule was red on the heatmap (20 % or more over budget) in three runs
+      # in a row. One noisy run does not alert anybody.
       #
-      # min_over_time instead of `for:` because one missed run ends the series
-      # for a while, which would reset a pending `for`. The second half makes
-      # sure the series is old enough for the whole window to be meaningful.
+      #   min_over_time(...) >= 20    every result of the last 130 minutes was
+      #                               red; with hourly runs that window holds
+      #                               three of them
+      #   changes(...) >= 2           and they really were three runs: the page
+      #                               reported three different run timestamps.
+      #                               Without this a single red result that is
+      #                               followed by silence would count as "all red".
+      #
+      # A missed run neither resets the alert nor counts as a red one. The alert
+      # ends with the first run that is not red, or about an hour after the page
+      # stopped reporting.
       - alert: PerformanceBudgetExceeded
         expr: |
-          min_over_time(sitespeed_budget_diff_percent[150m]) > 20
-          and
-          last_over_time(sitespeed_budget_diff_percent[30m] offset 2h)
+          min_over_time(sitespeed_budget_diff_percent[130m]) >= 20
+          and on (slug, connectivity, browser, group, page)
+          changes(sitespeed_budget_run_timestamp_seconds[130m]) >= 2
         labels:
           severity: warning
         annotations:
           summary: '{{ $labels.page }} is {{ $value | printf "%.0f" }} % over its {{ $labels.metric }} budget ({{ $labels.connectivity }})'
           description: >-
-            Every run of {{ $labels.slug }} in the last two and a half hours was more
-            than 20 % over budget. Open the heatmap, click the annotation of the
-            first red run and compare its video with the last green one.
+            The last three runs of {{ $labels.slug }} were all 20 % or more over
+            this budget. Open the dashboard, click the annotation of the first red
+            run and compare its video with the last green one.
 
   - name: performance-test-health
     rules:
       # A test that broke looks exactly like a test without problems: nothing
-      # is red. These two rules watch the tests themselves.
+      # is red. These rules watch the tests and the pipeline themselves.
 
-      # A step threw an error. The journey stops there, so the pages before it
-      # are reported (each flagged as part of a failed run) and the pages after
-      # it expire from the dashboard.
+      # An action threw an error. The journey stops there, so the pages before
+      # it are reported (each flagged as part of a failed run) and the pages
+      # after it expire from the dashboard. One failed run is enough: this is
+      # about the test, not about a noisy measurement.
       - alert: PerformanceTestFailed
         expr: max by (slug, connectivity) (sitespeed_browsertime_marked_as_failure) > 0
         labels:
@@ -41,12 +48,13 @@ groups:
         annotations:
           summary: 'The last run of {{ $labels.slug }} ({{ $labels.connectivity }}) failed'
           description: >-
-            A step of the journey threw an error and the pages after it have no
-            results. The log of the run names the step and the screenshot it stored.
+            An action of the journey threw an error and the pages after it have no
+            results. The log of the run names the action and the screenshot it stored.
 
       # Nothing has arrived for more than 90 minutes: the job does not start, or
       # the journey breaks on its first page. A test that was retired on purpose
-      # keeps this alert for three days; silence it.
+      # keeps this alert for three days; silence it. The exporter keeps results
+      # in memory, so a restart of it also fires this until the next run.
       - record: sitespeed:budget_rules:count
         expr: count by (slug, connectivity) (sitespeed_budget_passed)
       - alert: PerformanceTestNotReporting
@@ -62,3 +70,16 @@ groups:
           description: >-
             The scheduled run is not starting or fails before its first page.
             Check the job and its log.
+
+      # Prometheus cannot read the exporter. Everything above would go quiet or
+      # fire for the wrong reason, so this is the alert to look at first.
+      - alert: PerformanceMetricsExporterDown
+        expr: up{job="sitespeed"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Prometheus cannot scrape graphite_exporter ({{ $labels.instance }})'
+          description: >-
+            No test results are recorded while this lasts, and the exporter has
+            lost what it held if it was restarted.

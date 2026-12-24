@@ -5,6 +5,12 @@
 # Metrics go to graphite_exporter (scraped by Prometheus), the HTML report with
 # video and screenshots goes to S3, and Grafana gets an annotation per page that
 # links to the report. Adjust hosts, bucket and secret names to your cluster.
+#
+# Prerequisites this manifest cannot create:
+# - the nodes have the ifb kernel module loaded (throttled profiles only);
+# - the people who click a link in Grafana can read the bucket: --resultBaseURL
+#   below is the plain bucket URL, a private bucket needs a proxy or CDN in
+#   front of it and that URL here.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -27,11 +33,14 @@ spec:
         spec:
           restartPolicy: Never
           # Two browsers on one node measure each other. The staggered schedules
-          # keep the profiles apart; this keeps them apart even when a run is late.
+          # keep the profiles apart; this keeps them apart even when a run is
+          # late, in whatever namespace the other test lives. A pod that finds no
+          # free node waits, and that wait counts against activeDeadlineSeconds.
           affinity:
             podAntiAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:
                 - topologyKey: kubernetes.io/hostname
+                  namespaceSelector: {}
                   labelSelector:
                     matchLabels:
                       app.kubernetes.io/name: siotool
@@ -81,8 +90,10 @@ spec:
                 capabilities:
                   add: ['NET_ADMIN'] # tc based network throttling
               resources:
-                # requests = limits gives the pod the Guaranteed QoS class. For stable
-                # numbers also run it on a node pool that hosts nothing else.
+                # requests = limits gives the pod the Guaranteed QoS class. The limit
+                # is still enforced by throttling unless the kubelet uses the static
+                # CPU manager policy, so watch the CPU throttling of the pod, and for
+                # stable numbers run it on a node pool that hosts nothing else.
                 requests:
                   cpu: '2'
                   memory: 4Gi

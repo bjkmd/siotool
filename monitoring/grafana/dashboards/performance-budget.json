@@ -368,7 +368,7 @@
           ]
         }
       },
-      "description": "From monitoring/prometheus/alerts.yml. PerformanceBudgetExceeded: a rule is more than 20 % over budget in three runs in a row. PerformanceTestFailed: a step of the last run threw an error."
+      "description": "From monitoring/prometheus/alerts.yml. PerformanceBudgetExceeded: a rule was red in three runs in a row. PerformanceTestFailed: an action of the last run threw an error."
     },
     {
       "id": 5,
@@ -410,11 +410,11 @@
               },
               {
                 "color": "yellow",
-                "value": 4500
+                "value": 3900
               },
               {
                 "color": "red",
-                "value": 5400
+                "value": 4800
               }
             ]
           }
@@ -430,7 +430,7 @@
           ]
         }
       },
-      "description": "Time since the last run reported. Results expire from the exporter after 90 minutes; an empty dashboard means the test is not running."
+      "description": "Time since the last run reported. Yellow: the hourly run is late. Red: it is 20 minutes late. After 90 minutes the results expire from the exporter and the panels show No data: the test is not running."
     },
     {
       "id": 6,
@@ -446,7 +446,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "A cell is the latest result of a page in that time slot: (value - budget) / budget. Green: within budget or less than 10 % over. Yellow: 10-20 % over. Red: more than 20 % over. With Budget metric = All a cell shows the rule of that page that is closest to (or furthest over) its budget. Found a page that turned red? Pick it in the Page drop-down and open the rows below. The blue markers are the runs of the selected page: hover one to open the HTML report (video, screenshots, waterfall) of that run.",
+      "description": "Grafana's status history panel used as a heatmap. A cell is the worst result of a page in that time slot: (value - budget) / budget. Up to a day a slot is shorter than the hour between two runs, so a cell is one run; over longer ranges it is the worst of several. Green: within budget or less than 10 % over. Yellow: 10 % or more over. Red: 20 % or more over. With Budget metric = All a cell shows the rule of that page that is closest to (or furthest over) its budget. Found a page that turned red? Pick it in the Page drop-down and open the rows below. The blue markers are the runs of the selected page: hover one to open the HTML report (video, screenshots, waterfall) of that run.",
       "interval": "1m",
       "maxDataPoints": 120,
       "targets": [
@@ -456,7 +456,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (page) (last_over_time(sitespeed_budget_diff_percent{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\", metric=~\"$metric\"}[$__interval]))",
+          "expr": "max by (page) (max_over_time(sitespeed_budget_diff_percent{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\", metric=~\"$metric\"}[$__interval]))",
           "legendFormat": "{{page}}",
           "range": true
         }
@@ -579,7 +579,8 @@
     {
       "id": 8,
       "type": "table",
-      "title": "Latest run: all budget rules",
+      "title": "Latest result of every budget rule",
+      "description": "The newest result of each rule that is not older than 90 minutes. After a run that broke half way, the pages it did not reach still show the run before.",
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -597,7 +598,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (page, metric) (sitespeed_budget_value{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"})",
+          "expr": "sum by (page, type, metric) (sitespeed_budget_value{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"})",
           "instant": true,
           "format": "table"
         },
@@ -607,7 +608,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (page, metric) (sitespeed_budget_limit{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"})",
+          "expr": "sum by (page, type, metric) (sitespeed_budget_limit{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"})",
           "instant": true,
           "format": "table"
         },
@@ -617,7 +618,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (page, metric) (sitespeed_budget_diff_percent{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"})",
+          "expr": "sum by (page, type, metric) (sitespeed_budget_diff_percent{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"})",
           "instant": true,
           "format": "table"
         }
@@ -631,7 +632,8 @@
           "id": "organize",
           "options": {
             "excludeByName": {
-              "Time": true
+              "Time": true,
+              "type": true
             },
             "renameByName": {
               "Value #A": "Value",
@@ -886,7 +888,7 @@
               "sort": "desc"
             }
           },
-          "description": "Of the document the step runs on. A step that does not navigate (opening a dialog, filtering a list) repeats the values of the last page load; look at its user timings instead."
+          "description": "Of the document the measurement runs on. A measurement that does not navigate (opening a dialog, filtering a list) repeats the values of the last page load; look at its user timings instead."
         },
         {
           "id": 12,

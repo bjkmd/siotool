@@ -7,6 +7,8 @@
 #   docker compose -f monitoring/docker-compose.yml up -d
 #   MONITORING=1 ./scripts/run.sh
 #   ./scripts/check-monitoring.sh
+#
+# Needs curl and jq.
 set -euo pipefail
 
 SLUG="${SLUG:-demoblaze}"
@@ -50,8 +52,13 @@ done
 [[ "$rules" != 0 ]] || fail "Prometheus has no sitespeed_budget_diff_percent for ${SLUG}"
 echo "ok    prometheus         ${rules} budget rules"
 
+# The exporter repeats a result for 90 minutes: make sure this is the run that just finished.
+age="$(query "round(time() - max(sitespeed_budget_run_timestamp_seconds{slug=\"${SLUG}\"}))")"
+[[ "$age" -lt 600 ]] || fail "The newest result of ${SLUG} is ${age} s old, run the journey first"
+echo "ok    prometheus         newest result is ${age} s old"
+
 alerts="$(curl -fsS localhost:9090/api/v1/rules | jq '[.data.groups[].rules[] | select(.type == "alerting" and .health != "err")] | length')"
-[[ "$alerts" -eq 3 ]] || fail "Prometheus loaded ${alerts} healthy alert rules, expected 3"
+[[ "$alerts" -eq 4 ]] || fail "Prometheus loaded ${alerts} healthy alert rules, expected 4"
 echo "ok    prometheus         ${alerts} alert rules"
 
 dashboard="$(curl -fsS localhost:3000/api/dashboards/uid/performance-budget | jq -r '.dashboard.title')"
@@ -61,7 +68,7 @@ annotations="$(curl -fsS -u admin:admin "localhost:3000/api/annotations?tags=${S
 [[ "$(jq length <<<"$annotations")" -gt 0 ]] || fail "Grafana has no run annotations tagged ${SLUG}"
 echo "ok    grafana            $(jq length <<<"$annotations") run annotations"
 
-report="$(jq -r '.[0].text' <<<"$annotations" | grep -o "http://localhost:8080[^'\" <]*" | head -n 1)"
+report="$(jq -r '.[0].text' <<<"$annotations" | { grep -o "http://localhost:8080[^'\" <]*" || true; } | head -n 1)"
 [[ -n "$report" ]] || fail "The latest annotation has no link to the report"
 curl -fsS -o /dev/null "$report" || fail "The report the annotation links to is not served: ${report}"
 echo "ok    results            ${report}"

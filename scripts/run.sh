@@ -31,9 +31,6 @@ if [[ "$RUNNER" != docker && "$RUNNER" != npx ]]; then
   exit 2
 fi
 
-# The compose file serves this folder. Create it here, or Docker creates it as root.
-mkdir -p sitespeed-result
-
 args=("$TEST" --config "config/${PROFILE}.json" --slug "$SLUG")
 docker_args=(--rm --shm-size 2g -v "$PWD:/sitespeed.io")
 
