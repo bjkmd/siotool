@@ -1,0 +1,9 @@
+{
+  "extends": "config/base.json",
+  "browsertime": {
+    "connectivity": { "profile": "native" }
+  },
+  "budget": {
+    "configPath": "budgets/native.json"
+  }
+}

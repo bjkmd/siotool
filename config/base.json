@@ -1,19 +1,25 @@
 {
   "browsertime": {
     "browser": "chrome",
-    "viewPort": "1920x1080",
     "iterations": 1,
+    "viewPort": "1920x1080",
+    "video": true,
+    "visualMetrics": true,
     "visualElements": true,
-    "visualMetric": true,
     "spa": true,
-    "pageCompleteWaitTime": 2000
-  },
-  "chrome": {
+    "pageCompleteWaitTime": 2000,
+    "cpu": true,
+    "chrome": {
       "collectLongTasks": true
+    }
+  },
+  "plugins": {
+    "add": ["./plugins/budget-metrics/index.mjs"]
   },
   "html": {
     "showScript": true,
     "pageSummaryMetrics": [
+      "timings.largestContentfulPaint",
       "timings.LastVisualChange",
       "timings.VisualComplete99",
       "timings.backEndTime",
@@ -25,6 +31,5 @@
   "screenshot": {
     "type": "jpg"
   },
-  "gzipHAR": true,
-  "multi": true
+  "gzipHAR": true
 }

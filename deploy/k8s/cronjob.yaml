@@ -1,0 +1,110 @@
+# Example: run the journey every hour with the 4g profile and publish the result.
+# One CronJob per network profile; PROFILE and the minute of the schedule differ,
+# so that two profiles never start together.
+#
+# Metrics go to graphite_exporter (scraped by Prometheus), the HTML report with
+# video and screenshots goes to S3, and Grafana gets an annotation per page that
+# links to the report. Adjust hosts, bucket and secret names to your cluster.
+#
+# Prerequisites this manifest cannot create:
+# - the nodes have the ifb kernel module loaded (throttled profiles only);
+# - the people who click a link in Grafana can read the bucket: --resultBaseURL
+#   below is the plain bucket URL, a private bucket needs a proxy or CDN in
+#   front of it and that URL here.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: siotool-demoblaze-4g
+  labels:
+    app.kubernetes.io/name: siotool
+spec:
+  schedule: '7 * * * *'
+  concurrencyPolicy: Forbid # a run that hangs must not overlap with the next one
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # a failed budget is a result, not something to retry
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: siotool
+        spec:
+          restartPolicy: Never
+          # Two browsers on one node measure each other. The staggered schedules
+          # keep the profiles apart; this keeps them apart even when a run is
+          # late, in whatever namespace the other test lives. A pod that finds no
+          # free node waits, and that wait counts against activeDeadlineSeconds.
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  namespaceSelector: {}
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: siotool
+          containers:
+            - name: sitespeed
+              image: registry.example.com/siotool:2.0.0 # built from deploy/Dockerfile
+              env:
+                - name: PROFILE
+                  value: 4g
+                # sitespeed.io reads SITESPEED_IO_<OPTION> from the environment, which
+                # keeps the token out of the argument list: this is --grafana.auth.
+                - name: SITESPEED_IO_GRAFANA__AUTH
+                  valueFrom:
+                    secretKeyRef:
+                      name: siotool
+                      key: grafana-token
+                # The S3 plugin uses the default AWS credential chain. With IAM roles
+                # for service accounts these two variables are not needed at all.
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: siotool
+                      key: aws-access-key-id
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: siotool
+                      key: aws-secret-access-key
+              args:
+                - journeys/demoblaze.mjs
+                # Two arguments, not --config=...: sitespeed.io resolves the
+                # "extends" of a config file only when it is given this way.
+                - --config
+                - config/$(PROFILE).json
+                - --slug=demoblaze
+                # The budget is watched in Grafana; do not fail the job on it.
+                - --budget.suppressExitCode=true
+                - --graphite.host=graphite-exporter.monitoring.svc
+                - --graphite.port=9109
+                - --grafana.host=grafana.monitoring.svc
+                - --grafana.port=3000
+                - --s3.bucketname=my-sitespeed-results
+                - --s3.region=eu-central-1
+                - --s3.removeLocalResult=true
+                - --resultBaseURL=https://my-sitespeed-results.s3.eu-central-1.amazonaws.com
+              securityContext:
+                capabilities:
+                  add: ['NET_ADMIN'] # tc based network throttling
+              resources:
+                # requests = limits gives the pod the Guaranteed QoS class. The limit
+                # is still enforced by throttling unless the kubelet uses the static
+                # CPU manager policy, so watch the CPU throttling of the pod, and for
+                # stable numbers run it on a node pool that hosts nothing else.
+                requests:
+                  cpu: '2'
+                  memory: 4Gi
+                limits:
+                  cpu: '2'
+                  memory: 4Gi
+              volumeMounts:
+                - name: dshm
+                  mountPath: /dev/shm
+          volumes:
+            - name: dshm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 2Gi

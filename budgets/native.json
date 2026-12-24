@@ -1,0 +1,57 @@
+{
+  "budget": {
+    "01_LandingPage": {
+      "transferSize": {
+        "total": 2500000
+      }
+    }
+  },
+  "groups": {
+    "documentLoads": {
+      "pages": [
+        "01_LandingPage",
+        "02_CartPage_empty",
+        "03_HomePage",
+        "08_ProductPage",
+        "09_CartPage_full",
+        "10_CartPage_delete_1",
+        "11_CartPage_delete_2"
+      ],
+      "requests": {
+        "total": 40
+      },
+      "transferSize": {
+        "total": 1000000
+      },
+      "timings": {
+        "largestContentfulPaint": 2500,
+        "firstContentfulPaint": 1800,
+        "backEndTime": 800
+      }
+    },
+    "categoryFilter": {
+      "pages": [
+        "05_HomePage_Laptops",
+        "06_HomePage_Monitors",
+        "07_HomePage_Phones"
+      ],
+      "requests": {
+        "total": 40
+      },
+      "transferSize": {
+        "total": 1000000
+      },
+      "usertimings": {
+        "productListRendered": 1000
+      }
+    },
+    "contactForm": {
+      "pages": [
+        "04_HomePage_ContactForm"
+      ],
+      "usertimings": {
+        "contactFormOpened": 600
+      }
+    }
+  }
+}
