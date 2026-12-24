@@ -20,7 +20,7 @@ executed with 4x CPU throttling to simulate a regression._
 
 | | |
 |---|---|
-| **Journeys as code** | A test reads like the user story: `step('09_CartPage_full', () => productPage.openCart())`. Page objects hide the selectors, every action is logged, a failed action stores a screenshot and stops the journey. |
+| **Journeys as code** | A test reads like the user story: `productPage.openCart()`, `cartPage.deleteFirstItem()`, wrapped in `measure.start('09_CartPage_full')` / `measure.stop()`. Page objects hide the selectors, every action is logged, a failed action stores a screenshot and ends the run as failed. |
 | **In-page measurements** | Opening a dialog or filtering a list never shows up in navigation metrics. `timeUntilSettled` measures it inside the page with a `MutationObserver` and the User Timing API. |
 | **Budgets per network profile** | `PROFILE=4g` selects the throttling config and the matching budget file. One parameter for the CI job. |
 | **Budget metrics plugin** | sitespeed.io checks the budget but only reports it in HTML/JUnit. `plugins/budget-metrics` publishes value, limit and distance for every rule to Graphite/Prometheus. |
@@ -80,7 +80,7 @@ then need ffmpeg and the
 
 ```
 journeys/                 user journeys, one file per scenario
-lib/                      step helper, actions wrapper, in-page timing, page objects
+lib/                      page objects, actions wrapper, same-page measurements, in-page timing
 plugins/budget-metrics/   sitespeed.io plugin: budget result -> metrics
 config/                   sitespeed.io settings: base + one file per network profile
 budgets/                  performance budget per network profile
@@ -95,26 +95,32 @@ test/                     unit tests
 ```js
 // journeys/demoblaze.mjs
 export default async function demoblazeJourney(context, commands) {
-  const step = createStep(context, commands);
   const landingPage = new LandingPage(context, commands);
   const homePage = new HomePage(context, commands);
   const cartPage = new CartPage(context, commands);
 
-  await step('01_LandingPage', () => landingPage.open());
-  await step('02_CartPage_empty', () => landingPage.openCart());
-  await step('03_HomePage', () => cartPage.openHome());
+  await commands.measure.start('01_LandingPage');
+  await landingPage.open();
+  await commands.measure.stop();
 
-  await step('04_HomePage_ContactForm', () => homePage.openContactForm(), { inPage: true });
-  await homePage.closeContactForm();
-  await step('05_HomePage_Laptops', () => homePage.openCategory('Laptops'));
+  await commands.measure.start('02_CartPage_empty');
+  await landingPage.openCart();
+  await commands.measure.stop();
+
+  await commands.measure.start('04_HomePage_ContactForm');
+  await measureSamePage(commands);
+  await homePage.openContactForm();
+  await commands.measure.stop();
   // ...
 }
 ```
 
-- **`step(alias, action)`** ([lib/journey.mjs](lib/journey.mjs)) is one measured
-  page. The alias is its name in the report, in the budget file, in the
-  Graphite key and on the heatmap. If the action throws, the measurement is
-  closed as an error, the journey stops and the run fails.
+- **`commands.measure.start(name)` ... `commands.measure.stop()`** is one
+  measured page, however many actions are in between. The name is what the
+  page is called in the report, in the budget file, in the Graphite key and on
+  the heatmap. If an action throws, the script ends there: sitespeed.io marks
+  the run as failed, the pages measured so far are still reported and the
+  exit code is non-zero.
 - **Page objects** ([lib/pages/demoblaze.mjs](lib/pages/demoblaze.mjs)): one
   class per page, one method per thing a user can do there, so the journey
   has no selectors in it.
@@ -136,17 +142,18 @@ To debug a journey run it with a visible browser and
 
 ### Measuring several actions on the same page
 
-A step does not have to navigate. Two details make that work:
+A measurement does not have to navigate. Two details make that work:
 
 1. **A measurement needs its own page in the HAR.** It gets one only if the
-   browser reported a navigation and sent at least one request while the step
-   was measured. A dialog that opens client side does neither, a button that
+   browser reported a navigation and sent at least one request while it was
+   running. A dialog that opens client side does neither, a button that
    only fetches data does the second but not the first. sitespeed.io then
    logs `Could not add meta data to the HAR, miss page N` and
-   `PageIndex out of range`, and the HAR no longer matches the steps.
-   `{ inPage: true }` issues a same-document navigation to the current URL
-   plus one `HEAD` request at the start of the step, which is enough. The URL
-   does not change.
+   `PageIndex out of range`, and the HAR no longer matches the measurements.
+   `measureSamePage(commands)` ([lib/samePage.mjs](lib/samePage.mjs)), called
+   right after `measure.start`, issues a same-document navigation to the
+   current URL plus one `HEAD` request, which is enough. The URL does not
+   change.
 2. **Navigation metrics are meaningless for such a step** because the document
    was loaded long before: LCP, FCP and TTFB just repeat the last page load.
    Measure the interaction itself:
@@ -354,7 +361,7 @@ cluster from this repository, and neither has the upload to S3.
 ```bash
 npm ci
 npm run lint
-npm test        # plugin, step helper, budget files against the journey
+npm test        # plugin, same-page helper, budget files against the journey
 ```
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) lints, runs the unit

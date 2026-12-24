@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 /**
  * sitespeed.io matches a budget to a page by its alias and stays silent when
- * nothing matches. A renamed step would lose its budget without anybody
+ * nothing matches. A renamed measurement would lose its budget without anybody
  * noticing, so the names in the journey and in the budget files are checked
  * against each other here.
  */
@@ -13,14 +13,14 @@ const root = new URL('../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
 
 const journey = read('journeys/demoblaze.mjs');
-const steps = [...journey.matchAll(/\bstep\(\s*'([^']+)'/g)].map(match => match[1]);
+const measurements = [...journey.matchAll(/measure\.start\(\s*'([^']+)'/g)].map(match => match[1]);
 
 const budgetFiles = readdirSync(new URL('budgets/', root)).filter(name => name.endsWith('.json'));
 const budgetTypes = new Set(['timings', 'requests', 'transferSize', 'contentSize', 'usertimings', 'googleWebVitals']);
 
-test('the journey has steps with unique names', () => {
-  assert.ok(steps.length > 0);
-  assert.deepEqual(steps, [...new Set(steps)]);
+test('the journey has measurements with unique names', () => {
+  assert.ok(measurements.length > 0);
+  assert.deepEqual(measurements, [...new Set(measurements)]);
 });
 
 test('every network profile has a config and a budget', () => {
@@ -37,15 +37,15 @@ test('every network profile has a config and a budget', () => {
 for (const file of budgetFiles) {
   const { budget, groups } = JSON.parse(read(`budgets/${file}`));
 
-  test(`${file}: every step belongs to exactly one budget group`, () => {
+  test(`${file}: every measurement belongs to exactly one budget group`, () => {
     const grouped = Object.values(groups).flatMap(group => group.pages);
-    assert.deepEqual([...grouped].sort(), [...steps].sort());
+    assert.deepEqual([...grouped].sort(), [...measurements].sort());
   });
 
-  test(`${file}: page specific budgets name existing steps`, () => {
+  test(`${file}: page specific budgets name existing measurements`, () => {
     const pages = Object.keys(budget).filter(key => !budgetTypes.has(key));
     for (const page of pages) {
-      assert.ok(steps.includes(page), `${page} is not a step of the journey`);
+      assert.ok(measurements.includes(page), `${page} is not a measurement of the journey`);
     }
   });
 }
