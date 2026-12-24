@@ -13,12 +13,29 @@ export function toKeyPart(value) {
 }
 
 /**
+ * The connectivity part of a Graphite key, built the way sitespeed.io builds
+ * it for its own metrics (lib/support/tsdbUtil.js): the alias with the same
+ * characters replaced, else the profile. The budget metrics and the standard
+ * metrics of a page then carry the same connectivity, which is what the
+ * dashboard selects both by.
+ *
+ * @param {{alias?: string, profile?: string}} [connectivity] the browsertime.connectivity options
+ */
+export function connectivityKeyPart({ alias, profile } = {}) {
+  return alias
+    ? String(alias).replaceAll(/[ %&+,./:?|~–]|%7C/g, '_')
+    : (profile ?? 'unknown');
+}
+
+/**
  * How far a value is from its limit in percent of the limit. Positive means
  * the budget is exceeded, negative means there is headroom left. For budgets
  * with a lower bound (scores, where higher is better) the sign is flipped so
  * that positive always means "worse than the budget".
  *
- * @returns {number|undefined} undefined when the limit is 0 and a percentage is meaningless
+ * @returns {number|undefined} undefined when the limit is 0: there is no
+ *   percentage of nothing. Such a rule is still published with value, limit
+ *   and passed.
  */
 export function diffPercent(value, limit, limitType = 'max') {
   if (!Number.isFinite(value) || !Number.isFinite(limit) || limit === 0) {

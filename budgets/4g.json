@@ -1,11 +1,5 @@
 {
   "budget": {
-    "requests": {
-      "total": 40
-    },
-    "transferSize": {
-      "total": 1000000
-    },
     "01_LandingPage": {
       "transferSize": {
         "total": 2500000
@@ -23,6 +17,12 @@
         "10_CartPage_delete_1",
         "11_CartPage_delete_2"
       ],
+      "requests": {
+        "total": 40
+      },
+      "transferSize": {
+        "total": 1000000
+      },
       "timings": {
         "largestContentfulPaint": 4000,
         "firstContentfulPaint": 3000,
@@ -35,6 +35,12 @@
         "06_HomePage_Monitors",
         "07_HomePage_Phones"
       ],
+      "requests": {
+        "total": 40
+      },
+      "transferSize": {
+        "total": 1000000
+      },
       "usertimings": {
         "productListRendered": 2000
       }

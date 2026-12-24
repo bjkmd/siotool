@@ -5,6 +5,10 @@
 #
 #   docker compose -f monitoring/docker-compose.yml up -d
 #   Grafana http://localhost:3000 (admin/admin), Prometheus http://localhost:9090
+#
+# Metrics and run annotations survive `down`; `down -v` starts from scratch.
+# This is a demo for one machine: Grafana is readable without login and there
+# is no Alertmanager, alerts are only visible in Prometheus and on the dashboard.
 name: siotool-monitoring
 
 services:
@@ -23,8 +27,14 @@ services:
 
   prometheus:
     image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Long enough to see a page drift over a quarter.
+      - --storage.tsdb.retention.time=90d
     volumes:
       - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
     ports:
       - '9090:9090'
     depends_on:
@@ -38,11 +48,11 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: 'true'
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/performance-budget.json
-      # The run annotations link to the HTML report and embed its screenshot.
-      GF_PANELS_DISABLE_SANITIZE_HTML: 'true'
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      # The run annotations with the links to the reports live in Grafana's database.
+      - grafana-data:/var/lib/grafana
     ports:
       - '3000:3000'
     depends_on:
@@ -54,3 +64,7 @@ services:
       - ../sitespeed-result:/usr/share/nginx/html:ro
     ports:
       - '8080:80'
+
+volumes:
+  prometheus-data:
+  grafana-data:

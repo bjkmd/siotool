@@ -12,9 +12,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# A pull request from a branch of this repository is already covered by its push.
 jobs:
   lint-and-unit:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -24,15 +27,21 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
-      - name: Check Prometheus alert rules
-        run: >-
-          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro"
-          --entrypoint promtool prom/prometheus:v3.17.0
-          check config /etc/prometheus/prometheus.yml
+      - name: Check the Prometheus configuration and unit test the alert rules
+        run: |
+          promtool() {
+            docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" \
+              --entrypoint promtool prom/prometheus:v3.17.0 "$@"
+          }
+          promtool check config /etc/prometheus/prometheus.yml
+          promtool test rules /etc/prometheus/alerts.test.yml
 
+  # The journey as a developer runs it: official image, checkout mounted.
   journey:
     name: journey (${{ matrix.profile }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -52,8 +61,35 @@ jobs:
           path: sitespeed-result/
           retention-days: 14
 
-  image:
+  # The journey as the scheduler runs it: the image from deploy/Dockerfile,
+  # reporting to the monitoring stack. Then every hop of the pipeline is checked.
+  image-and-monitoring:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - run: docker build -f deploy/Dockerfile -t siotool .
+      - name: Start graphite_exporter, Prometheus, Grafana and the result server
+        run: |
+          mkdir -p sitespeed-result
+          docker compose -f monitoring/docker-compose.yml up -d --wait
+      - name: Run the journey from the image and report to the monitoring stack
+        run: >-
+          docker run --rm --shm-size 2g
+          --network siotool-monitoring_default
+          -v "$PWD/sitespeed-result:/siotool/sitespeed-result"
+          siotool journeys/demoblaze.mjs
+          --config config/native.json
+          --slug demoblaze
+          --graphite.host graphite-exporter
+          --graphite.port 9109
+          --grafana.host grafana
+          --grafana.port 3000
+          --grafana.auth "Basic $(printf 'admin:admin' | base64)"
+          --resultBaseURL http://localhost:8080
+      - name: Check exporter mapping, Prometheus, dashboard, annotations and report link
+        run: ./scripts/check-monitoring.sh
+      - name: Show the logs of the monitoring stack
+        if: failure()
+        run: docker compose -f monitoring/docker-compose.yml logs --tail 100

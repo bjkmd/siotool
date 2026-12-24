@@ -1,20 +1,64 @@
+# The exporter keeps a result for 90 minutes (docker-compose.yml), the tests
+# run every hour. A series therefore has no gaps while its test is healthy and
+# ends 90 minutes after the last run that reported it.
 groups:
   - name: performance-budget
     rules:
-      # Same thresholds as the heatmap: yellow above 10 %, red above 20 % over budget.
-      # Tests run every hour, so "red for three hours" means three runs in a row
-      # and one noisy run does not page anybody.
+      # Same threshold as the red cells of the heatmap: more than 20 % over
+      # budget, in every run of the last two and a half hours. With hourly runs
+      # that is three runs in a row, and the alert fires 30 minutes after the
+      # third one, so a single noisy run does not alert anybody.
+      #
+      # min_over_time instead of `for:` because one missed run ends the series
+      # for a while, which would reset a pending `for`. The second half makes
+      # sure the series is old enough for the whole window to be meaningful.
       - alert: PerformanceBudgetExceeded
-        expr: sitespeed_budget_diff_percent > 20
-        for: 3h
+        expr: |
+          min_over_time(sitespeed_budget_diff_percent[150m]) > 20
+          and
+          last_over_time(sitespeed_budget_diff_percent[30m] offset 2h)
         labels:
           severity: warning
         annotations:
-          summary: >-
-            {{ $labels.page }} is {{ $value | printf "%.0f" }} % over its
-            {{ $labels.metric }} budget ({{ $labels.connectivity }})
+          summary: '{{ $labels.page }} is {{ $value | printf "%.0f" }} % over its {{ $labels.metric }} budget ({{ $labels.connectivity }})'
           description: >-
-            {{ $labels.metric }} of {{ $labels.page }} in {{ $labels.slug }} has been
-            more than 20 % above the {{ $labels.connectivity }} budget for three hours.
-            Open the heatmap, click the annotation of the first red run and compare
-            its video with the last green one.
+            Every run of {{ $labels.slug }} in the last two and a half hours was more
+            than 20 % over budget. Open the heatmap, click the annotation of the
+            first red run and compare its video with the last green one.
+
+  - name: performance-test-health
+    rules:
+      # A test that broke looks exactly like a test without problems: nothing
+      # is red. These two rules watch the tests themselves.
+
+      # A step threw an error. The journey stops there, so the pages before it
+      # are reported (each flagged as part of a failed run) and the pages after
+      # it expire from the dashboard.
+      - alert: PerformanceTestFailed
+        expr: max by (slug, connectivity) (sitespeed_browsertime_marked_as_failure) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The last run of {{ $labels.slug }} ({{ $labels.connectivity }}) failed'
+          description: >-
+            A step of the journey threw an error and the pages after it have no
+            results. The log of the run names the step and the screenshot it stored.
+
+      # Nothing has arrived for more than 90 minutes: the job does not start, or
+      # the journey breaks on its first page. A test that was retired on purpose
+      # keeps this alert for three days; silence it.
+      - record: sitespeed:budget_rules:count
+        expr: count by (slug, connectivity) (sitespeed_budget_passed)
+      - alert: PerformanceTestNotReporting
+        expr: |
+          max_over_time(sitespeed:budget_rules:count[3d])
+          unless
+          sitespeed:budget_rules:count
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'No results from {{ $labels.slug }} ({{ $labels.connectivity }}) for more than 90 minutes'
+          description: >-
+            The scheduled run is not starting or fails before its first page.
+            Check the job and its log.

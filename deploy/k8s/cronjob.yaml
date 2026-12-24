@@ -1,5 +1,6 @@
 # Example: run the journey every hour with the 4g profile and publish the result.
-# One CronJob per network profile; only PROFILE differs between them.
+# One CronJob per network profile; PROFILE and the minute of the schedule differ,
+# so that two profiles never start together.
 #
 # Metrics go to graphite_exporter (scraped by Prometheus), the HTML report with
 # video and screenshots goes to S3, and Grafana gets an annotation per page that
@@ -12,7 +13,7 @@ metadata:
     app.kubernetes.io/name: siotool
 spec:
   schedule: '7 * * * *'
-  concurrencyPolicy: Forbid # never measure with two browsers on one node at the same time
+  concurrencyPolicy: Forbid # a run that hangs must not overlap with the next one
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
@@ -25,17 +26,30 @@ spec:
             app.kubernetes.io/name: siotool
         spec:
           restartPolicy: Never
+          # Two browsers on one node measure each other. The staggered schedules
+          # keep the profiles apart; this keeps them apart even when a run is late.
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: siotool
           containers:
             - name: sitespeed
               image: registry.example.com/siotool:2.0.0 # built from deploy/Dockerfile
               env:
                 - name: PROFILE
                   value: 4g
-                - name: GRAFANA_TOKEN
+                # sitespeed.io reads SITESPEED_IO_<OPTION> from the environment, which
+                # keeps the token out of the argument list: this is --grafana.auth.
+                - name: SITESPEED_IO_GRAFANA__AUTH
                   valueFrom:
                     secretKeyRef:
                       name: siotool
                       key: grafana-token
+                # The S3 plugin uses the default AWS credential chain. With IAM roles
+                # for service accounts these two variables are not needed at all.
                 - name: AWS_ACCESS_KEY_ID
                   valueFrom:
                     secretKeyRef:
@@ -48,29 +62,27 @@ spec:
                       key: aws-secret-access-key
               args:
                 - journeys/demoblaze.mjs
-                - --config=config/$(PROFILE).json
+                # Two arguments, not --config=...: sitespeed.io resolves the
+                # "extends" of a config file only when it is given this way.
+                - --config
+                - config/$(PROFILE).json
                 - --slug=demoblaze
-                - --browsertime.iterations=3
                 # The budget is watched in Grafana; do not fail the job on it.
                 - --budget.suppressExitCode=true
                 - --graphite.host=graphite-exporter.monitoring.svc
                 - --graphite.port=9109
-                - --graphite.addSlugToKey=true
-                - --graphite.sendAnnotation=false
                 - --grafana.host=grafana.monitoring.svc
                 - --grafana.port=3000
-                - --grafana.auth=$(GRAFANA_TOKEN)
                 - --s3.bucketname=my-sitespeed-results
                 - --s3.region=eu-central-1
-                - --s3.key=$(AWS_ACCESS_KEY_ID)
-                - --s3.secret=$(AWS_SECRET_ACCESS_KEY)
                 - --s3.removeLocalResult=true
                 - --resultBaseURL=https://my-sitespeed-results.s3.eu-central-1.amazonaws.com
               securityContext:
                 capabilities:
                   add: ['NET_ADMIN'] # tc based network throttling
               resources:
-                # Give the browser dedicated CPU, otherwise the node's neighbours end up in the metrics.
+                # requests = limits gives the pod the Guaranteed QoS class. For stable
+                # numbers also run it on a node pool that hosts nothing else.
                 requests:
                   cpu: '2'
                   memory: 4Gi

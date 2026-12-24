@@ -5,7 +5,8 @@
 #   ./scripts/run.sh                      # native network, budgets/native.json
 #   PROFILE=4g ./scripts/run.sh           # 4g throttling, budgets/4g.json
 #   MONITORING=1 ./scripts/run.sh         # also send metrics and annotations to monitoring/
-#   RUNNER=npm ./scripts/run.sh --debug   # local sitespeed.io instead of Docker, extra args are passed on
+#   RUNNER=npx ./scripts/run.sh --debug   # sitespeed.io from npm and your own Chrome instead of Docker;
+#                                         # extra arguments are passed on to sitespeed.io
 #
 # The profile picks both files that belong together: config/<profile>.json
 # (connectivity) and, through it, budgets/<profile>.json. In CI the profile is
@@ -21,10 +22,17 @@ SITESPEED_VERSION="${SITESPEED_VERSION:-44.7.0}"
 IMAGE="${IMAGE:-sitespeedio/sitespeed.io:${SITESPEED_VERSION}}"
 MONITORING="${MONITORING:-0}"
 
-if [[ ! -f "config/${PROFILE}.json" ]]; then
-  echo "Unknown profile '${PROFILE}'. Available: $(basename -s .json config/*.json | grep -v '^base$' | xargs)" >&2
+if [[ ! -f "config/${PROFILE}.json" || ! -f "budgets/${PROFILE}.json" ]]; then
+  echo "Unknown profile '${PROFILE}'. Available: $(basename -s .json budgets/*.json | xargs)" >&2
   exit 2
 fi
+if [[ "$RUNNER" != docker && "$RUNNER" != npx ]]; then
+  echo "Unknown runner '${RUNNER}'. Available: docker npx" >&2
+  exit 2
+fi
+
+# The compose file serves this folder. Create it here, or Docker creates it as root.
+mkdir -p sitespeed-result
 
 args=("$TEST" --config "config/${PROFILE}.json" --slug "$SLUG")
 docker_args=(--rm --shm-size 2g -v "$PWD:/sitespeed.io")
@@ -45,9 +53,7 @@ if [[ "$MONITORING" == 1 ]]; then
   args+=(
     --graphite.host "${GRAPHITE_HOST:-$graphite_host}"
     --graphite.port "${GRAPHITE_PORT:-9109}"
-    --graphite.addSlugToKey true
-    # graphite_exporter is not a Graphite server: annotations go to Grafana instead.
-    --graphite.sendAnnotation false
+    # graphite_exporter is not a Graphite server: the annotations go to Grafana.
     --grafana.host "${GRAFANA_HOST:-$grafana_host}"
     --grafana.port "${GRAFANA_PORT:-3000}"
     --grafana.auth "${GRAFANA_AUTH:-Basic $(printf 'admin:admin' | base64)}"

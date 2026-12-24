@@ -31,6 +31,5 @@
   "screenshot": {
     "type": "jpg"
   },
-  "gzipHAR": true,
-  "multi": true
+  "gzipHAR": true
 }

@@ -1,4 +1,4 @@
-import { metricsPerPage, toKeyPart } from './metrics.mjs';
+import { connectivityKeyPart, metricsPerPage, toKeyPart } from './metrics.mjs';
 
 const NAME = 'budgetmetrics';
 
@@ -19,6 +19,11 @@ const NAME = 'budgetmetrics';
  * normal metrics without a second connection or extra configuration:
  *
  *   <namespace>.<slug>.pageSummary.<group>.<page>.budget.<browser>.<connectivity>.<type>.<metric>.diffPercent
+ *
+ * Every page also gets `...budget.<browser>.<connectivity>.run.timestamp`, the
+ * Unix time of the run. A value that is still within its budget looks the
+ * same whether it is five minutes or five days old; the timestamp is what
+ * tells a dashboard how fresh the picture is.
  *
  * Browser and connectivity are part of the data because the Graphite plugin
  * only adds them to the key for its own list of built in message types.
@@ -71,11 +76,10 @@ export default class BudgetMetricsPlugin {
 
   publish(budgetResult, queue) {
     const browser = toKeyPart(this.options.browser ?? 'unknown');
-    const connectivity = toKeyPart(
-      this.options.browsertime?.connectivity?.alias ??
-        this.options.browsertime?.connectivity?.profile ??
-        'unknown'
+    const connectivity = connectivityKeyPart(
+      this.options.browsertime?.connectivity
     );
+    const run = { timestamp: Math.round(Date.now() / 1000) };
 
     let rules = 0;
     let published = 0;
@@ -93,7 +97,7 @@ export default class BudgetMetricsPlugin {
       queue.postMessage(
         this.make(
           'budget.pageSummary',
-          { [browser]: { [connectivity]: metrics } },
+          { [browser]: { [connectivity]: { ...metrics, run } } },
           location
         )
       );

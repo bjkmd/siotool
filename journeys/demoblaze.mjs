@@ -5,8 +5,8 @@ import { LandingPage } from '../lib/pages/demoblaze.mjs';
  * Browse the shop, put one product of every category in the cart and remove
  * two of them again. Each `step` is one measured page in the report.
  *
- * @param {import('browsertime').BrowsertimeContext} context
- * @param {import('browsertime').BrowsertimeCommands} commands
+ * @param {object} context the browsertime context of the script
+ * @param {object} commands the browsertime commands of the script
  */
 export default async function demoblazeJourney(context, commands) {
   const step = createStep(context, commands);

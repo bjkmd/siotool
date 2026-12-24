@@ -1,0 +1,133 @@
+# Unit tests for alerts.yml:
+#
+#   promtool test rules monitoring/prometheus/alerts.test.yml
+#
+# One sample per 15 minutes, so an hourly test run is four equal samples.
+# `_` is a missing sample, `stale` ends a series like an expired exporter sample.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15m
+
+tests:
+  - name: three red runs in a row alert, and a green fourth run ends it
+    interval: 15m
+    input_series:
+      # green until 0:45, red runs at 1:00, 2:00 and 3:00, green again at 4:00
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="cart", metric="LCP"}'
+        values: '-10x3 40x11 -10x8'
+    alert_rule_test:
+      - eval_time: 3h # the third red run has only just reported
+        alertname: PerformanceBudgetExceeded
+        exp_alerts: []
+      - eval_time: 3h45m
+        alertname: PerformanceBudgetExceeded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              slug: shop
+              connectivity: 4g
+              page: cart
+              metric: LCP
+            exp_annotations:
+              summary: cart is 40 % over its LCP budget (4g)
+              description: >-
+                Every run of shop in the last two and a half hours was more
+                than 20 % over budget. Open the heatmap, click the annotation of the
+                first red run and compare its video with the last green one.
+      - eval_time: 4h15m
+        alertname: PerformanceBudgetExceeded
+        exp_alerts: []
+
+  - name: one red run, or a page that is over budget but not red, does not alert
+    interval: 15m
+    input_series:
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="home", metric="LCP"}'
+        values: '-10x3 40x3 -10x16'
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="product", metric="LCP"}'
+        values: '15x24'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: PerformanceBudgetExceeded
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: PerformanceBudgetExceeded
+        exp_alerts: []
+
+  - name: a missed run does not reset the alert
+    interval: 15m
+    input_series:
+      # red run at 0:00, the 1:00 run is missing so the result expires at 1:30, red again at 2:00
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="cart", metric="LCP"}'
+        values: '35x5 _ _ 35x8'
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: PerformanceBudgetExceeded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              slug: shop
+              connectivity: 4g
+              page: cart
+              metric: LCP
+            exp_annotations:
+              summary: cart is 35 % over its LCP budget (4g)
+              description: >-
+                Every run of shop in the last two and a half hours was more
+                than 20 % over budget. Open the heatmap, click the annotation of the
+                first red run and compare its video with the last green one.
+
+  - name: a test that stops reporting is noticed
+    interval: 15m
+    input_series:
+      - series: 'sitespeed_budget_passed{slug="shop", connectivity="4g", page="home", metric="LCP"}'
+        values: '1x8 stale'
+      - series: 'sitespeed_budget_passed{slug="shop", connectivity="native", page="home", metric="LCP"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: PerformanceTestNotReporting
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: PerformanceTestNotReporting
+        exp_alerts: &not_reporting
+          - exp_labels:
+              severity: warning
+              slug: shop
+              connectivity: 4g
+            exp_annotations:
+              summary: No results from shop (4g) for more than 90 minutes
+              description: >-
+                The scheduled run is not starting or fails before its first page.
+                Check the job and its log.
+      - eval_time: 9h # still firing long after the last result
+        alertname: PerformanceTestNotReporting
+        exp_alerts: *not_reporting
+
+  - name: a run in which a step failed alerts until the next run is clean
+    interval: 15m
+    input_series:
+      # clean run at 0:00, failed run at 1:00, clean again at 2:00
+      - series: 'sitespeed_browsertime_marked_as_failure{slug="shop", connectivity="4g", page="home"}'
+        values: '0x3 1x3 0x4'
+      - series: 'sitespeed_browsertime_marked_as_failure{slug="shop", connectivity="4g", page="cart"}'
+        values: '0x3 1x3 0x4'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: PerformanceTestFailed
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: PerformanceTestFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              slug: shop
+              connectivity: 4g
+            exp_annotations:
+              summary: The last run of shop (4g) failed
+              description: >-
+                A step of the journey threw an error and the pages after it have no
+                results. The log of the run names the step and the screenshot it stored.
+      - eval_time: 2h
+        alertname: PerformanceTestFailed
+        exp_alerts: []

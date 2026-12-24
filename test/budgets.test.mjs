@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+/**
+ * sitespeed.io matches a budget to a page by its alias and stays silent when
+ * nothing matches. A renamed step would lose its budget without anybody
+ * noticing, so the names in the journey and in the budget files are checked
+ * against each other here.
+ */
+
+const root = new URL('../', import.meta.url);
+const read = path => readFileSync(new URL(path, root), 'utf8');
+
+const journey = read('journeys/demoblaze.mjs');
+const steps = [...journey.matchAll(/\bstep\(\s*'([^']+)'/g)].map(match => match[1]);
+
+const budgetFiles = readdirSync(new URL('budgets/', root)).filter(name => name.endsWith('.json'));
+const budgetTypes = new Set(['timings', 'requests', 'transferSize', 'contentSize', 'usertimings', 'googleWebVitals']);
+
+test('the journey has steps with unique names', () => {
+  assert.ok(steps.length > 0);
+  assert.deepEqual(steps, [...new Set(steps)]);
+});
+
+test('every network profile has a config and a budget', () => {
+  const profiles = readdirSync(new URL('config/', root))
+    .map(name => name.replace('.json', ''))
+    .filter(name => name !== 'base');
+  assert.deepEqual(budgetFiles.map(name => name.replace('.json', '')).sort(), profiles.sort());
+  for (const profile of profiles) {
+    const config = JSON.parse(read(`config/${profile}.json`));
+    assert.equal(config.budget.configPath, `budgets/${profile}.json`);
+  }
+});
+
+for (const file of budgetFiles) {
+  const { budget, groups } = JSON.parse(read(`budgets/${file}`));
+
+  test(`${file}: every step belongs to exactly one budget group`, () => {
+    const grouped = Object.values(groups).flatMap(group => group.pages);
+    assert.deepEqual([...grouped].sort(), [...steps].sort());
+  });
+
+  test(`${file}: page specific budgets name existing steps`, () => {
+    const pages = Object.keys(budget).filter(key => !budgetTypes.has(key));
+    for (const page of pages) {
+      assert.ok(steps.includes(page), `${page} is not a step of the journey`);
+    }
+  });
+}

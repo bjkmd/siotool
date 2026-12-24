@@ -118,11 +118,12 @@
         },
         "refresh": 2,
         "sort": 1,
-        "includeAll": false,
+        "includeAll": true,
         "multi": false,
+        "allValue": ".*",
         "current": {
-          "text": "Largest_Contentful_Paint",
-          "value": "Largest_Contentful_Paint"
+          "text": "All",
+          "value": "$__all"
         }
       },
       {
@@ -151,7 +152,7 @@
       "title": "Rules within budget",
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 4,
         "x": 0,
         "y": 0
       },
@@ -166,7 +167,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(sitespeed_budget_passed{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"} == 1) or vector(0)",
+          "expr": "count(sitespeed_budget_passed{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"} == 1) or (vector(0) and on() count(sitespeed_budget_passed{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"}))",
           "instant": true
         }
       ],
@@ -196,8 +197,8 @@
       "title": "Rules over budget",
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
+        "w": 4,
+        "x": 4,
         "y": 0
       },
       "datasource": {
@@ -211,7 +212,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(sitespeed_budget_passed{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"} == 0) or vector(0)",
+          "expr": "count(sitespeed_budget_passed{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"} == 0) or (vector(0) and on() count(sitespeed_budget_passed{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"}))",
           "instant": true
         }
       ],
@@ -250,11 +251,11 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Worst page for $metric",
+      "title": "Worst page ($metric)",
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 12,
+        "w": 7,
+        "x": 8,
         "y": 0
       },
       "datasource": {
@@ -268,7 +269,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "topk(1, sitespeed_budget_diff_percent{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\", metric=\"$metric\"})",
+          "expr": "topk(1, max by (page) (sitespeed_budget_diff_percent{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\", metric=~\"$metric\"}))",
           "instant": true,
           "legendFormat": "{{page}}"
         }
@@ -314,11 +315,11 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Firing budget alerts",
+      "title": "Firing alerts",
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 18,
+        "w": 4,
+        "x": 15,
         "y": 0
       },
       "datasource": {
@@ -332,7 +333,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(ALERTS{alertname=\"PerformanceBudgetExceeded\", alertstate=\"firing\", slug=\"$slug\"}) or vector(0)",
+          "expr": "count(ALERTS{alertname=~\"Performance.+\", alertstate=\"firing\", slug=\"$slug\", connectivity=\"$connectivity\"}) or (vector(0) and on() count(sitespeed_budget_passed{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"}))",
           "instant": true
         }
       ],
@@ -367,12 +368,74 @@
           ]
         }
       },
-      "description": "PerformanceBudgetExceeded: more than 20 % over budget for 3 hours (monitoring/prometheus/alerts.yml)."
+      "description": "From monitoring/prometheus/alerts.yml. PerformanceBudgetExceeded: a rule is more than 20 % over budget in three runs in a row. PerformanceTestFailed: a step of the last run threw an error."
     },
     {
       "id": 5,
+      "type": "stat",
+      "title": "Last run",
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 19,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - max(sitespeed_budget_run_timestamp_seconds{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\"})",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 4500
+              },
+              {
+                "color": "red",
+                "value": 5400
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "description": "Time since the last run reported. Results expire from the exporter after 90 minutes; an empty dashboard means the test is not running."
+    },
+    {
+      "id": 6,
       "type": "status-history",
-      "title": "$metric: distance to budget per page",
+      "title": "Distance to budget per page ($metric)",
       "gridPos": {
         "h": 12,
         "w": 24,
@@ -383,7 +446,9 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Every cell is the latest test run of one page in that time slot: (value - budget) / budget. Green: within budget or less than 10 % over. Yellow: 10-20 % over. Red: more than 20 % over. Found a page that turned red? Pick it in the Page drop-down and open the rows below. The blue markers are test runs: hover one to open the HTML report (video, screenshots, waterfall) of that run.",
+      "description": "A cell is the latest result of a page in that time slot: (value - budget) / budget. Green: within budget or less than 10 % over. Yellow: 10-20 % over. Red: more than 20 % over. With Budget metric = All a cell shows the rule of that page that is closest to (or furthest over) its budget. Found a page that turned red? Pick it in the Page drop-down and open the rows below. The blue markers are the runs of the selected page: hover one to open the HTML report (video, screenshots, waterfall) of that run.",
+      "interval": "1m",
+      "maxDataPoints": 120,
       "targets": [
         {
           "refId": "A",
@@ -391,7 +456,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sitespeed_budget_diff_percent{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\", metric=\"$metric\"}",
+          "expr": "max by (page) (last_over_time(sitespeed_budget_diff_percent{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\", metric=~\"$metric\"}[$__interval]))",
           "legendFormat": "{{page}}",
           "range": true
         }
@@ -440,9 +505,9 @@
       }
     },
     {
-      "id": 6,
+      "id": 7,
       "type": "timeseries",
-      "title": "$page: $metric against its budget",
+      "title": "$page: distance to budget per rule",
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -460,72 +525,41 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sitespeed_budget_value{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\", page=\"$page\", metric=\"$metric\"}",
-          "legendFormat": "value"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sitespeed_budget_limit{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\", page=\"$page\", metric=\"$metric\"}",
-          "legendFormat": "budget"
+          "expr": "sitespeed_budget_diff_percent{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\", page=\"$page\", metric=~\"$metric\"}",
+          "legendFormat": "{{metric}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "min": 0,
+          "unit": "percent",
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": true
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "budget"
-            },
-            "properties": [
+            "spanNulls": true,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
               {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "red"
-                }
+                "color": "green",
+                "value": null
               },
               {
-                "id": "custom.lineStyle",
-                "value": {
-                  "fill": "dash",
-                  "dash": [
-                    8,
-                    8
-                  ]
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "value"
-            },
-            "properties": [
+                "color": "yellow",
+                "value": 10
+              },
               {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "blue"
-                }
+                "color": "red",
+                "value": 20
               }
             ]
           }
-        ]
+        },
+        "overrides": []
       },
       "options": {
         "legend": {
@@ -539,10 +573,11 @@
           "mode": "multi",
           "sort": "desc"
         }
-      }
+      },
+      "description": "0 % is the budget. The dashed lines are the yellow and red thresholds of the heatmap."
     },
     {
-      "id": 7,
+      "id": 8,
       "type": "table",
       "title": "Latest run: all budget rules",
       "gridPos": {
@@ -684,7 +719,7 @@
       }
     },
     {
-      "id": 12,
+      "id": 14,
       "type": "row",
       "title": "Timings: $page",
       "collapsed": true,
@@ -696,7 +731,7 @@
       },
       "panels": [
         {
-          "id": 8,
+          "id": 9,
           "type": "timeseries",
           "title": "Google Web Vitals",
           "gridPos": {
@@ -748,7 +783,7 @@
           }
         },
         {
-          "id": 9,
+          "id": 10,
           "type": "timeseries",
           "title": "Visual metrics (from the video)",
           "gridPos": {
@@ -801,7 +836,7 @@
           "description": "Needs browsertime.video and browsertime.visualMetrics, both on in config/base.json."
         },
         {
-          "id": 10,
+          "id": 11,
           "type": "timeseries",
           "title": "Navigation timings",
           "gridPos": {
@@ -850,10 +885,64 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "description": "Of the document the step runs on. A step that does not navigate (opening a dialog, filtering a list) repeats the values of the last page load; look at its user timings instead."
         },
         {
-          "id": 11,
+          "id": 12,
+          "type": "timeseries",
+          "title": "User timings (in-page interactions)",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 42
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sitespeed_user_timing_median{slug=\"$slug\", connectivity=\"$connectivity\", browser=\"$browser\", page=\"$page\"}",
+              "legendFormat": "{{metric}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ms",
+              "min": 0,
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": true
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Measures created with timeUntilSettled (lib/userTiming.mjs) and any performance.measure() of the page itself."
+        },
+        {
+          "id": 13,
           "type": "timeseries",
           "title": "Cumulative Layout Shift",
           "gridPos": {
@@ -907,7 +996,7 @@
       ]
     },
     {
-      "id": 16,
+      "id": 18,
       "type": "row",
       "title": "CPU: $page",
       "collapsed": true,
@@ -919,7 +1008,7 @@
       },
       "panels": [
         {
-          "id": 13,
+          "id": 15,
           "type": "timeseries",
           "title": "Main thread time per category",
           "gridPos": {
@@ -975,7 +1064,7 @@
           }
         },
         {
-          "id": 14,
+          "id": 16,
           "type": "timeseries",
           "title": "Long tasks",
           "gridPos": {
@@ -1027,7 +1116,7 @@
           }
         },
         {
-          "id": 15,
+          "id": 17,
           "type": "timeseries",
           "title": "Number of long tasks",
           "gridPos": {
@@ -1081,7 +1170,7 @@
       ]
     },
     {
-      "id": 21,
+      "id": 23,
       "type": "row",
       "title": "Requests and size: $page",
       "collapsed": true,
@@ -1093,7 +1182,7 @@
       },
       "panels": [
         {
-          "id": 17,
+          "id": 19,
           "type": "timeseries",
           "title": "Requests per content type",
           "gridPos": {
@@ -1149,7 +1238,7 @@
           }
         },
         {
-          "id": 18,
+          "id": 20,
           "type": "timeseries",
           "title": "Transfer size per content type",
           "gridPos": {
@@ -1205,7 +1294,7 @@
           }
         },
         {
-          "id": 19,
+          "id": 21,
           "type": "timeseries",
           "title": "Total requests",
           "gridPos": {
@@ -1257,7 +1346,7 @@
           }
         },
         {
-          "id": 20,
+          "id": 22,
           "type": "timeseries",
           "title": "Total size",
           "gridPos": {
