@@ -1,0 +1,56 @@
+# Local copy of the monitoring pipeline:
+#
+#   sitespeed.io --graphite--> graphite-exporter <--scrape-- prometheus <--query-- grafana
+#                --html-----> ../sitespeed-result --------> results (stand-in for the S3 bucket)
+#
+#   docker compose -f monitoring/docker-compose.yml up -d
+#   Grafana http://localhost:3000 (admin/admin), Prometheus http://localhost:9090
+name: siotool-monitoring
+
+services:
+  graphite-exporter:
+    image: prom/graphite-exporter:v0.17.0
+    command:
+      - --graphite.mapping-config=/etc/graphite-exporter/mapping.yml
+      - --graphite.mapping-strict-match
+      # Tests run once per hour: keep the last value until the next run has reported.
+      - --graphite.sample-expiry=90m
+    volumes:
+      - ./graphite-exporter/mapping.yml:/etc/graphite-exporter/mapping.yml:ro
+    ports:
+      - '9109:9109' # Graphite plaintext protocol, sitespeed.io writes here
+      - '9108:9108' # /metrics
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+    ports:
+      - '9090:9090'
+    depends_on:
+      - graphite-exporter
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/performance-budget.json
+      # The run annotations link to the HTML report and embed its screenshot.
+      GF_PANELS_DISABLE_SANITIZE_HTML: 'true'
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - '3000:3000'
+    depends_on:
+      - prometheus
+
+  results:
+    image: nginx:1.29-alpine
+    volumes:
+      - ../sitespeed-result:/usr/share/nginx/html:ro
+    ports:
+      - '8080:80'

@@ -1,0 +1,20 @@
+groups:
+  - name: performance-budget
+    rules:
+      # Same thresholds as the heatmap: yellow above 10 %, red above 20 % over budget.
+      # Tests run every hour, so "red for three hours" means three runs in a row
+      # and one noisy run does not page anybody.
+      - alert: PerformanceBudgetExceeded
+        expr: sitespeed_budget_diff_percent > 20
+        for: 3h
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $labels.page }} is {{ $value | printf "%.0f" }} % over its
+            {{ $labels.metric }} budget ({{ $labels.connectivity }})
+          description: >-
+            {{ $labels.metric }} of {{ $labels.page }} in {{ $labels.slug }} has been
+            more than 20 % above the {{ $labels.connectivity }} budget for three hours.
+            Open the heatmap, click the annotation of the first red run and compare
+            its video with the last green one.

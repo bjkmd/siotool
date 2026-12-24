@@ -1,0 +1,87 @@
+# Example: run the journey every hour with the 4g profile and publish the result.
+# One CronJob per network profile; only PROFILE differs between them.
+#
+# Metrics go to graphite_exporter (scraped by Prometheus), the HTML report with
+# video and screenshots goes to S3, and Grafana gets an annotation per page that
+# links to the report. Adjust hosts, bucket and secret names to your cluster.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: siotool-demoblaze-4g
+  labels:
+    app.kubernetes.io/name: siotool
+spec:
+  schedule: '7 * * * *'
+  concurrencyPolicy: Forbid # never measure with two browsers on one node at the same time
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # a failed budget is a result, not something to retry
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: siotool
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: sitespeed
+              image: registry.example.com/siotool:2.0.0 # built from deploy/Dockerfile
+              env:
+                - name: PROFILE
+                  value: 4g
+                - name: GRAFANA_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: siotool
+                      key: grafana-token
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: siotool
+                      key: aws-access-key-id
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: siotool
+                      key: aws-secret-access-key
+              args:
+                - journeys/demoblaze.mjs
+                - --config=config/$(PROFILE).json
+                - --slug=demoblaze
+                - --browsertime.iterations=3
+                # The budget is watched in Grafana; do not fail the job on it.
+                - --budget.suppressExitCode=true
+                - --graphite.host=graphite-exporter.monitoring.svc
+                - --graphite.port=9109
+                - --graphite.addSlugToKey=true
+                - --graphite.sendAnnotation=false
+                - --grafana.host=grafana.monitoring.svc
+                - --grafana.port=3000
+                - --grafana.auth=$(GRAFANA_TOKEN)
+                - --s3.bucketname=my-sitespeed-results
+                - --s3.region=eu-central-1
+                - --s3.key=$(AWS_ACCESS_KEY_ID)
+                - --s3.secret=$(AWS_SECRET_ACCESS_KEY)
+                - --s3.removeLocalResult=true
+                - --resultBaseURL=https://my-sitespeed-results.s3.eu-central-1.amazonaws.com
+              securityContext:
+                capabilities:
+                  add: ['NET_ADMIN'] # tc based network throttling
+              resources:
+                # Give the browser dedicated CPU, otherwise the node's neighbours end up in the metrics.
+                requests:
+                  cpu: '2'
+                  memory: 4Gi
+                limits:
+                  cpu: '2'
+                  memory: 4Gi
+              volumeMounts:
+                - name: dshm
+                  mountPath: /dev/shm
+          volumes:
+            - name: dshm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 2Gi

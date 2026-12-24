@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      # The checks do not need the browser drivers that sitespeed.io downloads on install.
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm test
+      - name: Check Prometheus alert rules
+        run: >-
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro"
+          --entrypoint promtool prom/prometheus:v3.17.0
+          check config /etc/prometheus/prometheus.yml
+
+  journey:
+    name: journey (${{ matrix.profile }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [native, 4g]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Load the kernel module used for network throttling
+        if: matrix.profile != 'native'
+        run: sudo modprobe ifb numifbs=1
+      - name: Run the demo journey against its performance budget
+        run: PROFILE=${{ matrix.profile }} ./scripts/run.sh
+      - name: Upload the HTML report (video, screenshots, HAR)
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: sitespeed-result-${{ matrix.profile }}
+          path: sitespeed-result/
+          retention-days: 14
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -f deploy/Dockerfile -t siotool .

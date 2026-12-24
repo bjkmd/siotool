@@ -1,0 +1,4 @@
+node_modules/
+sitespeed-result/
+*.log
+.DS_Store
