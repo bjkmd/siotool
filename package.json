@@ -1,0 +1,21 @@
+{
+  "name": "siotool",
+  "version": "2.0.0",
+  "description": "UI performance tests for user journeys with sitespeed.io: page objects, performance budgets per network profile and budget metrics for Grafana",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "journey": "./scripts/run.sh",
+    "test": "node --test \"test/*.test.mjs\"",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0"
+  }
+}

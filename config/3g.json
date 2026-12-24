@@ -1,0 +1,9 @@
+{
+  "extends": "config/base.json",
+  "browsertime": {
+    "connectivity": { "engine": "throttle", "profile": "3g" }
+  },
+  "budget": {
+    "configPath": "budgets/3g.json"
+  }
+}

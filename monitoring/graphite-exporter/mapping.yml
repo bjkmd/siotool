@@ -1,0 +1,96 @@
+# Turns the Graphite keys written by sitespeed.io into Prometheus metrics with labels.
+# The exporter runs with --graphite.mapping-strict-match, so the several thousand
+# other keys of a run are dropped and Prometheus stays small.
+#
+# Budget metrics from plugins/budget-metrics:
+#   <ns>.<ns>.<slug>.pageSummary.<group>.<page>.budget.<browser>.<connectivity>.<type>.<metric>.<stat>
+#   sitespeed_io.default.demoblaze.pageSummary.www_demoblaze_com.01_LandingPage.budget.chrome.native.timings.Largest_Contentful_Paint.diffPercent
+# becomes
+#   sitespeed_budget_diff_percent{slug="demoblaze",group="www_demoblaze_com",page="01_LandingPage",
+#     browser="chrome",connectivity="native",type="timings",metric="Largest_Contentful_Paint"}
+mappings:
+  - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.budget\.([^.]+)\.([^.]+)\.([^.]+)\.([^.]+)\.diffPercent$'
+    match_type: regex
+    name: sitespeed_budget_diff_percent
+    labels: &budget_labels
+      slug: '$1'
+      group: '$2'
+      page: '$3'
+      browser: '$4'
+      connectivity: '$5'
+      type: '$6'
+      metric: '$7'
+  - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.budget\.([^.]+)\.([^.]+)\.([^.]+)\.([^.]+)\.(value|limit|passed)$'
+    match_type: regex
+    name: 'sitespeed_budget_$8'
+    labels: *budget_labels
+  # When the page was last reported, as Unix time.
+  - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.budget\.([^.]+)\.([^.]+)\.run\.timestamp$'
+    match_type: regex
+    name: sitespeed_budget_run_timestamp_seconds
+    labels:
+      slug: '$1'
+      group: '$2'
+      page: '$3'
+      browser: '$4'
+      connectivity: '$5'
+
+  # The standard sitespeed.io metrics of a page, for the drill down rows of the dashboard:
+  #   <ns>.<ns>.<slug>.pageSummary.<group>.<page>.<browser>.<connectivity>.<tool>...
+  - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.([^.]+)\.([^.]+)\.browsertime\.statistics\.(timings|googleWebVitals|visualMetrics)\.([^.]+)\.median$'
+    match_type: regex
+    name: sitespeed_browsertime_median
+    labels: &page_labels
+      slug: '$1'
+      group: '$2'
+      page: '$3'
+      browser: '$4'
+      connectivity: '$5'
+      category: '$6'
+      metric: '$7'
+  - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.([^.]+)\.([^.]+)\.browsertime\.statistics\.cpu\.(categories|longTasks)\.([^.]+)\.median$'
+    match_type: regex
+    name: sitespeed_cpu_median
+    labels: *page_labels
+  # 1 for every page of a run in which a step of the journey threw an error.
+  - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.([^.]+)\.([^.]+)\.browsertime\.markedAsFailure$'
+    match_type: regex
+    name: sitespeed_browsertime_marked_as_failure
+    labels:
+      slug: '$1'
+      group: '$2'
+      page: '$3'
+      browser: '$4'
+      connectivity: '$5'
+  # performance.measure() entries, which is where lib/userTiming.mjs puts in-page interactions.
+  - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.([^.]+)\.([^.]+)\.browsertime\.statistics\.timings\.userTimings\.measures\.([^.]+)\.median$'
+    match_type: regex
+    name: sitespeed_user_timing_median
+    labels:
+      slug: '$1'
+      group: '$2'
+      page: '$3'
+      browser: '$4'
+      connectivity: '$5'
+      metric: '$6'
+  - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.([^.]+)\.([^.]+)\.pagexray\.contentTypes\.([^.]+)\.(requests|transferSize|contentSize)$'
+    match_type: regex
+    name: sitespeed_pagexray_content_type
+    labels:
+      slug: '$1'
+      group: '$2'
+      page: '$3'
+      browser: '$4'
+      connectivity: '$5'
+      content_type: '$6'
+      stat: '$7'
+  - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.([^.]+)\.([^.]+)\.pagexray\.(requests|transferSize|contentSize)$'
+    match_type: regex
+    name: sitespeed_pagexray_total
+    labels:
+      slug: '$1'
+      group: '$2'
+      page: '$3'
+      browser: '$4'
+      connectivity: '$5'
+      stat: '$6'
