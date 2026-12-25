@@ -8,26 +8,39 @@ groups:
       # A rule was red on the heatmap (20 % or more over budget) in three of
       # its runs in a row. One noisy run does not alert anybody.
       #
+      # The windows below assume hourly runs. For another schedule change them
+      # and --graphite.sample-expiry in docker-compose.yml together.
+      #
       # The recording rule is true while three red results are confirmed:
       #
-      #   min_over_time(...) >= 20    every sample of the rule in the last 130
-      #                               minutes was red; with hourly runs that
-      #                               window holds about three results
+      #   min_over_time(...) >= 20    every sample of the rule in the window
+      #                               was red
       #   changes(...) >= 2           and they came from three runs: the rule
       #                               itself reported three different run times.
       #                               The page's time is not enough, a rule that
       #                               is new in the budget would count the runs
       #                               of the page before it existed.
       #
+      # It looks at two windows. 130 minutes hold three hourly results. 190
+      # minutes hold three results around one missed run, also when the result
+      # after the gap is late.
+      #
       # The alert then stays as long as every sample of the last 70 minutes is
-      # red and a confirmation happened in that time. That usually covers one
-      # missed run; a late result after it can still leave a gap. The first
-      # result under 20 % ends it at once. A result below 20 % before the red
-      # ones delays it by about 10 minutes, until that result leaves the window.
+      # red and a confirmation happened in that time. That covers one missed
+      # run. The first result under 20 % ends it at once. A result below 20 %
+      # before the red ones delays it by about 10 minutes, until that result
+      # leaves the 130 minute window.
       - record: sitespeed:budget_red:confirmed
         expr: |
-          min_over_time(sitespeed_budget_diff_percent[130m]) >= 20
-          and changes(sitespeed_budget_rule_timestamp_seconds[130m]) >= 2
+          (
+            min_over_time(sitespeed_budget_diff_percent[130m]) >= 20
+            and changes(sitespeed_budget_rule_timestamp_seconds[130m]) >= 2
+          )
+          or
+          (
+            min_over_time(sitespeed_budget_diff_percent[190m]) >= 20
+            and changes(sitespeed_budget_rule_timestamp_seconds[190m]) >= 2
+          )
       - alert: PerformanceBudgetExceeded
         expr: |
           min_over_time(sitespeed_budget_diff_percent[70m]) >= 20

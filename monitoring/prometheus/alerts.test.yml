@@ -110,6 +110,8 @@ tests:
         values: '_x480 35x480'
       - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
         values: '_x480 1007200x239 1010800x239 1014400'
+      - series: 'sitespeed_budget_run_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart"}'
+        values: '1000000x239 1003600x239 1007200x239 1010800x239 1014400'
     promql_expr_test:
       - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
         eval_time: 120m
@@ -192,6 +194,40 @@ tests:
         exp_samples:
           - value: 1
 
+  - name: a late result after a missed run keeps the alert firing
+    interval: 15s
+    # green at 0, red at 60, 120 and 180, the 240 run is missing, red at 311 and 360
+    input_series:
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '-5x239 35x827 stale _x175 35x276'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '1000000x239 1003600x239 1007200x239 1010800x347 stale _x175 1018660x195 1021600x80'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 190m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 300m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 311m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 320m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 340m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 360m
+        exp_samples:
+          - value: 1
+
   - name: a missed run between red ones does not reset the count
     interval: 15s
     # red at 0 and 60, the 120 run is missing, red at 180 and 240
@@ -220,8 +256,8 @@ tests:
 
   - name: the alert ends after a long silence
     interval: 15s
-    # red at 0, 60 and 120, then nothing: the last confirmation is at about 190,
-    # so the alert ends 70 minutes later
+    # red at 0, 60 and 120, then nothing: the last result expires at 210 and
+    # the alert ends 70 minutes later
     input_series:
       - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
         values: '35x839 stale _x204'
@@ -237,11 +273,11 @@ tests:
         exp_samples:
           - value: 1
       - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
-        eval_time: 259m
+        eval_time: 279m
         exp_samples:
           - value: 1
       - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
-        eval_time: 261m
+        eval_time: 281m
         exp_samples:
           - value: 0
 
@@ -269,17 +305,24 @@ tests:
           - value: 0
 
   - name: a test that stops reporting is noticed
-    interval: 15m
+    interval: 1m
     input_series:
+      # the last result of 4g expires at 2:00, native keeps reporting
       - series: 'sitespeed_budget_passed{slug="shop", connectivity="4g", page="home", metric="LCP"}'
-        values: '1x8 stale'
+        values: '1x119 stale'
       - series: 'sitespeed_budget_passed{slug="shop", connectivity="native", page="home", metric="LCP"}'
-        values: '1x40'
+        values: '1x600'
+    promql_expr_test:
+      # the healthy profile is never even pending
+      - expr: count(ALERTS{alertname="PerformanceTestNotReporting", connectivity="native"}) or vector(0)
+        eval_time: 1h12m
+        exp_samples:
+          - value: 0
     alert_rule_test:
-      - eval_time: 2h
+      - eval_time: 2h14m
         alertname: PerformanceTestNotReporting
         exp_alerts: []
-      - eval_time: 3h
+      - eval_time: 2h15m
         alertname: PerformanceTestNotReporting
         exp_alerts: &not_reporting
           - exp_labels:
@@ -296,20 +339,20 @@ tests:
         exp_alerts: *not_reporting
 
   - name: a run in which an action failed alerts until the next run is clean
-    interval: 15m
+    interval: 1m
     input_series:
       # clean run at 0:00, failed run at 1:00, clean again at 2:00
       - series: 'sitespeed_browsertime_marked_as_failure{slug="shop", connectivity="4g", page="home"}'
-        values: '0x3 1x3 0x4'
+        values: '0x59 1x59 0x60'
       - series: 'sitespeed_browsertime_marked_as_failure{slug="shop", connectivity="4g", page="cart"}'
-        values: '0x3 1x3 0x4'
+        values: '0x59 1x59 0x60'
     alert_rule_test:
-      - eval_time: 45m
+      - eval_time: 59m
         alertname: PerformanceTestFailed
         exp_alerts: []
       - eval_time: 1h
         alertname: PerformanceTestFailed
-        exp_alerts:
+        exp_alerts: &failed
           - exp_labels:
               severity: warning
               slug: shop
@@ -319,6 +362,9 @@ tests:
               description: >-
                 An action of the journey threw an error and the pages after it have no
                 results. The log of the run names the action and the screenshot it stored.
+      - eval_time: 1h40m # between two runs
+        alertname: PerformanceTestFailed
+        exp_alerts: *failed
       - eval_time: 2h
         alertname: PerformanceTestFailed
         exp_alerts: []

@@ -368,7 +368,7 @@
           ]
         }
       },
-      "description": "From monitoring/prometheus/alerts.yml. PerformanceBudgetExceeded: a rule was red in three runs in a row. PerformanceTestFailed: an action of the last run threw an error."
+      "description": "Alerts of the selected test and profile, from monitoring/prometheus/alerts.yml. PerformanceBudgetExceeded: three results of a rule in a row were 20 % or more over budget; it stays through one missed run. PerformanceTestFailed: an action of the last run threw an error. PerformanceTestNotReporting: no results for more than 90 minutes. An exporter outage has no test label and is not counted here: see Prometheus."
     },
     {
       "id": 5,
