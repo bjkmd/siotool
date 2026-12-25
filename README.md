@@ -6,6 +6,10 @@ siotool runs UI performance tests for user flows in Chrome with
 [sitespeed.io](https://www.sitespeed.io/) 44.7.0. It checks each measured
 step against its budget and can show results over time in Grafana.
 
+sitespeed.io doesn’t send budget limits or results to Graphite. A small
+[plugin](#budget-metrics-plugin) publishes them as metrics. Grafana shows
+them as a heatmap and Prometheus alerts on them.
+
 ## Run the demo
 
 The demo measures 11 **steps** in one browser session. A step can be a page
@@ -17,31 +21,36 @@ With Docker installed, run this from the repository root.
 ./scripts/run.sh
 ```
 
-- Open the HTML report in `sitespeed-result/` to see which steps passed.
+- Open `sitespeed-result/demoblaze/<timestamp>/index.html` to see which steps passed.
   The report includes video, filmstrips, request waterfalls and CPU timings.
 - The command exits with a nonzero status if an action throws or a step
   exceeds a limit.
 - To compare runs over time, [start the Grafana stack](#monitoring).
 
 To use your local Chrome, run `RUNNER=npx ./scripts/run.sh`.
-Video and visual metrics then require FFmpeg and the
-[visual metrics dependencies](https://www.sitespeed.io/documentation/sitespeed.io/installation/).
+
+- Video and visual metrics then require FFmpeg and the
+  [visual metrics dependencies](https://www.sitespeed.io/documentation/sitespeed.io/installation/).
+- A throttled profile then changes your machine’s network settings and
+  needs sudo.
 
 ## Network profiles
 
 `PROFILE` selects the network speed and the matching budget file.
 The default, `native`, leaves your connection unchanged.
 
-| Profile | Network settings | Performance budget |
-|---|---|---|
-| `native` | [config/native.json](config/native.json) | [budgets/native.json](budgets/native.json) |
-| `4g` | [config/4g.json](config/4g.json) | [budgets/4g.json](budgets/4g.json) |
-| `3g` | [config/3g.json](config/3g.json) | [budgets/3g.json](budgets/3g.json) |
+| Profile | Network | Config | Performance budget |
+|---|---|---|---|
+| `native` | No throttling | [config/native.json](config/native.json) | [budgets/native.json](budgets/native.json) |
+| `4g` | 9 Mbit/s down and up, 85 ms round trip | [config/4g.json](config/4g.json) | [budgets/4g.json](budgets/4g.json) |
+| `3g` | 1.6 Mbit/s down, 0.768 Mbit/s up, 150 ms round trip | [config/3g.json](config/3g.json) | [budgets/3g.json](budgets/3g.json) |
+
+The speeds are the Browsertime presets for these profile names.
 
 - [config/base.json](config/base.json) sets one iteration per run.
   All steps share a browser cache.
-- The throttled Docker profiles use Linux `tc`. Load `ifb` on the host.
-  The script adds `--cap-add NET_ADMIN` to the container.
+- `4g` and `3g` need a Linux host with the `ifb` kernel module. Throttling
+  uses Linux `tc`. The script adds `--cap-add NET_ADMIN` to the container.
 
 ```bash
 sudo modprobe ifb numifbs=1
@@ -51,7 +60,8 @@ PROFILE=4g ./scripts/run.sh
 ## How budgets work
 
 Each step has a **performance budget**, a set of limits on measurements
-such as load time and bytes transferred.
+such as load time and bytes transferred. One limit for one metric of one
+step is a **budget rule**.
 
 Suppose the shop’s main content should appear within 2.5 seconds.
 Give the first step, `01_LandingPage`, a Largest Contentful Paint (LCP)
@@ -87,7 +97,8 @@ The `pages` list uses the step names from the journey.
 
 **Where to edit a limit**
 
-1. For all steps, set a default directly under `budget`.
+1. For all steps, set a default directly under `budget`. Don’t put page
+   load timings there if some steps stay on the same page.
 2. For several steps, set a shared limit in their group.
 3. For one step, set the limit under its name in `budget`.
 
@@ -96,8 +107,9 @@ For each metric, the most specific setting wins.
 ### Demo budgets
 
 Opening the form and filtering products keep the current document.
+In such a step, LCP, FCP and TTFB repeat the previous page load.
 The script [times those interactions](#measure-an-interaction-without-a-page-load)
-separately from the page load.
+instead.
 
 | Group | Steps | What the budget checks |
 |---|---|---|
@@ -114,13 +126,16 @@ Page load timings start with the reload, after the server confirms deletion.
 |---|---:|---:|---:|
 | Largest Contentful Paint (LCP) | 2,500 ms | 4,000 ms | 6,000 ms |
 | First Contentful Paint (FCP) | 1,800 ms | 3,000 ms | 4,500 ms |
-| Time to First Byte (TTFB) | 800 ms | 1,800 ms | 2,500 ms |
+| Time to First Byte (TTFB, `backEndTime` in the file) | 800 ms | 1,800 ms | 2,500 ms |
 | `contactFormOpened` | 600 ms | 600 ms | 600 ms |
 | `productListRendered` | 1,000 ms | 2,000 ms | 4,000 ms |
 
 - On all profiles, document loads and category filters allow 40 requests
   and 1 MB per step.
 - Step 01 allows 2.5 MB (2,500,000 bytes). The 40-request limit still applies.
+
+The demo limits are loose on purpose. The shop is a public site and CI
+runs on shared runners, so tight limits would test the runner.
 
 For your own site, run each profile ten times on the intended runner.
 Take the median per step and metric, then add the slowdown you can accept.
@@ -200,8 +215,9 @@ INFO: [HomePage] productListRendered took 66 ms
 ```
 
 - If an action throws, the journey stops. Look for
-  `error_<n>_<page object>_<action>.jpg` in the results for the browser’s
-  current URL. The log says whether the screenshot was saved.
+  `error_<n>_<page object>_<action>.jpg` in the results. It is stored under
+  the page the browser was on, which may not be the step that failed.
+  The log says whether the screenshot was saved.
 - Run `RUNNER=npx ./scripts/run.sh --debug` to open DevTools and pause at
   `commands.debug.breakpoint()`. Enter `browsertime.pause = false` in the
   console to continue.
@@ -221,6 +237,9 @@ Call [`measureSamePage(commands)`](lib/samePage.mjs) immediately after
 
 If the log says `Could not add meta data to the HAR, miss page N` or
 `PageIndex out of range`, check that the HAR pages match the measured steps.
+
+Steps 05–07 don’t need the helper. A category link has `href="#"` and
+loads the list, so the click already gives Chrome a navigation and a request.
 
 For the category filter, watch the element that contains the product list.
 
@@ -242,7 +261,7 @@ Set the limit for `productListRendered` under `usertimings` in the group.
 
 - Use one timed interaction per step. The next call clears the previous measure.
 - If a spinner appears before the data, the timer can stop too early.
-  Narrow the selector or increase `quiet`.
+  Narrow the selector or increase the `quiet` option (300 ms by default).
 - The timer tracks DOM changes. Painting and image downloads can finish later.
 
 ## Monitoring
@@ -265,15 +284,21 @@ Viewing is anonymous. The admin login is `admin`/`admin`.
 
 ![Grafana heatmap showing distance to budget by step](docs/img/dashboard.png)
 
-- Rows are steps and columns are time intervals. With **Budget metric**
-  set to **All**, each cell shows the worst percentage for that step.
+- Rows are steps and columns are time intervals. The dashboard and the
+  metrics call a step a page. With **Budget metric** set to **All**, each
+  cell shows the worst percentage for that step.
 - Yellow starts at 10% over budget and red at 20%. A smaller overrun
   stays green even though it fails the budget check.
 - Choose a **Page** to inspect timings, CPU usage, long tasks, requests
-  and transfer sizes. Open a blue marker for the HTML report and video.
+  and transfer sizes. Each run leaves a blue marker, a Grafana annotation.
+  Open it for the HTML report and video.
 
-The screenshot shows 14 runs in 35 minutes with budgets 50–80% above the
-machine’s medians. Three runs between 17:17 and 17:22 used 4× CPU throttling.
+The screenshot shows 14 runs in 35 minutes.
+
+- For it, the timing limits in `budgets/native.json` were replaced with
+  tighter ones, roughly 35–80% above the machine’s medians.
+- Three runs between 17:17 and 17:22 used 4× CPU throttling.
+- The earlier red cells are normal noise: the product list arrived late.
 
 | Service | Port | Role |
 |---|---|---|
@@ -283,44 +308,59 @@ machine’s medians. Three runs between 17:17 and 17:22 used 4× CPU throttling.
 | `results` (nginx) | 8080 | Serves the HTML reports in `sitespeed-result/`. |
 
 The exporter repeats each value for up to 90 minutes. One run can fill
-several cells, and skipped steps can still show old results.
+several cells. Steps that a failed run didn’t reach still show the previous
+result.
+
+The exporter and Prometheus read their files at start. After you change or
+pull [mapping.yml](monitoring/graphite-exporter/mapping.yml) or
+[alerts.yml](monitoring/prometheus/alerts.yml), restart them. Without the
+restart, new metrics are dropped and the budget alert can stay silent.
+
+```bash
+docker compose -f monitoring/docker-compose.yml restart graphite-exporter prometheus
+```
 
 [scripts/check-monitoring.sh](scripts/check-monitoring.sh) checks recent
 results of one `SLUG` and `PROFILE`:
 
-- the exporter has every metric family, and page and rule results less than
-  10 minutes old;
+- the exporter has every metric family, and step and budget rule results
+  less than 10 minutes old;
 - Prometheus has scraped that result;
-- all alert and recording rules are loaded and healthy;
+- the six alert and recording rules are loaded and healthy;
 - the dashboard is provisioned;
 - the newest run annotation is fresh and its report link works.
 
-It doesn't check that every step arrived, and it doesn't run the dashboard
+It doesn’t check that every step arrived, and it doesn’t run the dashboard
 queries. A previous run of the same test and profile can pass within the
-10-minute window: the script doesn't link an annotation to a specific run.
+10-minute window: the script doesn’t link an annotation to a specific run.
 
 ### Alerts
 
 View the [alert rules](monitoring/prometheus/alerts.yml) in
 [Prometheus](http://localhost:9090/alerts). Compose doesn’t include Alertmanager.
 
+One browser run is noisy. The budget alert therefore waits for three red
+results in a row, so one slow run doesn’t alert anyone.
+
 | Alert | When it fires |
 |---|---|
-| `PerformanceBudgetExceeded` | All samples of a rule in the last 130 minutes were at least 20% over budget, and the rule’s timestamp changed at least twice. |
-| `PerformanceTestFailed` | At least one reported step carries the Browsertime failure flag. |
+| `PerformanceBudgetExceeded` | A budget rule was at least 20% over its limit in three reported runs in a row. |
+| `PerformanceTestFailed` | An action threw an error in the last reported run. |
 | `PerformanceTestNotReporting` | A test and profile seen in the past three days have no active budget results for 15 minutes, usually 105 minutes after the last result. |
 | `PerformanceMetricsExporterDown` | Prometheus can’t scrape the exporter for five minutes. |
 
 **Known limits**
 
-- With hourly runs, a previous result below 20% can delay the budget alert by
-  about 10 minutes. The first new result below 20% clears it.
-- The budget alert stays active for up to 70 minutes after the last
-  confirmation. This usually covers one missed run. A late result can still
-  leave a gap.
+- The time windows assume hourly runs. For another schedule, change the
+  windows in `alerts.yml` and `--graphite.sample-expiry` in the Compose file.
+  With runs every three hours, the budget alert never fires.
+- A previous result below 20% can delay the budget alert by about
+  10 minutes. The first new result below 20% clears it.
+- The budget alert survives one missed run. If results stop, it clears about
+  two and a half hours after the last one.
 - `PerformanceTestNotReporting` tracks the whole test and profile. It won’t
-  notice a single missing rule.
-- A new test that never reports a step can fail silently.
+  notice a single missing budget rule.
+- A new test that has never reported a result triggers no alert.
 - The **Firing alerts** panel omits exporter outages. Check Prometheus.
 
 ### Budget metrics plugin
@@ -328,8 +368,12 @@ View the [alert rules](monitoring/prometheus/alerts.yml) in
 The HTML report includes budget results. Use `--budget.output` for JUnit,
 TAP or JSON, or `--webhook.url` for a summary.
 
+sitespeed.io sends measured values to Graphite, but not the limits or the
+pass/fail results. Without them, a dashboard can’t show how close a step is
+to its budget.
+
 With Graphite configured, [plugins/budget-metrics](plugins/budget-metrics/index.mjs)
-publishes each rule’s numeric results.
+publishes each budget rule’s numeric results.
 
 - `value` is the measurement and `limit` is its budget.
 - `passed` is 1 for a pass and 0 for a failure.
@@ -358,6 +402,9 @@ docker build -f deploy/Dockerfile -t siotool .
 The [example Kubernetes CronJob](deploy/k8s/cronjob.yaml) runs `4g` hourly.
 It sets `--budget.suppressExitCode=true` so a budget breach alone doesn’t
 fail the job.
+
+The manifest is an example. It hasn’t been run on a cluster, and the S3
+upload is untested.
 
 - Replace the image, service addresses and Secret references.
 - Load `ifb` on nodes that run throttled profiles.

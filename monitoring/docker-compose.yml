@@ -8,8 +8,12 @@
 #
 # Metrics and run annotations survive `down`; `down -v` starts from scratch.
 # This is a demo for one machine: the ports are only open on 127.0.0.1, Grafana
-# is readable without login and there is no Alertmanager, alerts are only
-# visible in Prometheus and on the dashboard.
+# is readable without login and there is no Alertmanager. Alerts are visible in
+# Prometheus; the dashboard only counts those of the selected test.
+#
+# graphite_exporter and Prometheus read their files at start. After a change to
+# mapping.yml or alerts.yml restart them:
+#   docker compose -f monitoring/docker-compose.yml restart graphite-exporter prometheus
 name: siotool-monitoring
 
 services:

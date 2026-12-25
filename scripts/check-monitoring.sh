@@ -14,7 +14,7 @@
 # A previous run less than MAX_AGE old can pass it too: nothing links an
 # annotation to a specific run.
 #
-# Needs curl and jq.
+# Needs curl, jq and awk.
 set -euo pipefail
 
 SLUG="${SLUG:-demoblaze}"
@@ -26,6 +26,14 @@ selector="slug=\"${SLUG}\", connectivity=\"${CONNECTIVITY}\""
 fail() {
   echo "FAIL  $*" >&2
   exit 1
+}
+
+for tool in curl jq awk; do
+  command -v "$tool" >/dev/null || fail "${tool} is not installed"
+done
+# The stack only listens on 127.0.0.1: no proxy, no ::1, and never wait forever.
+http() {
+  curl -fsS -4 --noproxy '*' --max-time 10 "$@"
 }
 
 # The lines of one metric family on the exporter page that belong to this test
@@ -49,7 +57,7 @@ metrics=(
   sitespeed_pagexray_total
   sitespeed_pagexray_content_type
 )
-exporter="$(curl -fsS localhost:9108/metrics)"
+exporter="$(http 127.0.0.1:9108/metrics)"
 for metric in "${metrics[@]}"; do
   series="$(series_of "$metric" | grep -c . || true)"
   [[ "$series" -gt 0 ]] || fail "graphite_exporter has no ${metric} for ${SLUG} (${CONNECTIVITY})"
@@ -61,6 +69,7 @@ newest_of() {
   series_of "$1" | awk '$NF > max { max = $NF } END { printf "%d", max }'
 }
 fresh() {
+  [[ "$1" =~ ^[0-9]+$ ]] || return 1
   local age=$(($(date +%s) - $1))
   [[ "$1" -gt 0 && "$age" -ge -60 && "$age" -lt "$MAX_AGE" ]]
 }
@@ -75,7 +84,7 @@ echo "ok    graphite_exporter  newest result is $(($(date +%s) - newest)) s old"
 
 # The value of an instant query, or nothing when it has no result.
 query() {
-  curl -fsS --get localhost:9090/api/v1/query --data-urlencode "query=$1" |
+  http --get 127.0.0.1:9090/api/v1/query --data-urlencode "query=$1" |
     jq -r '.data.result[0].value[1] // empty'
 }
 
@@ -86,6 +95,7 @@ scraped() {
   value="$(query "max($1{${selector}})")"
   [[ -n "$value" && "$(printf '%.0f' "$value")" == "$newest" ]]
 }
+query 'vector(1)' >/dev/null || fail "Prometheus does not answer on 127.0.0.1:9090"
 ok=0
 for _ in {1..12}; do
   if scraped sitespeed_budget_run_timestamp_seconds && scraped sitespeed_budget_rule_timestamp_seconds; then
@@ -108,7 +118,7 @@ expected=(
 )
 missing=("${expected[@]}")
 for _ in {1..12}; do
-  healthy="$(curl -fsS localhost:9090/api/v1/rules |
+  healthy="$(http 127.0.0.1:9090/api/v1/rules |
     jq -r '[.data.groups[].rules[] | select(.health == "ok") | "\(.type)/\(.name)"] | join(" ")')"
   missing=()
   for name in "${expected[@]}"; do
@@ -120,13 +130,13 @@ done
 [[ "${#missing[@]}" -eq 0 ]] || fail "Rules not loaded or not healthy: ${missing[*]}"
 echo "ok    prometheus         ${#expected[@]} alert and recording rules healthy"
 
-curl -fsS localhost:3000/api/dashboards/uid/performance-budget |
+http 127.0.0.1:3000/api/dashboards/uid/performance-budget |
   jq -e '.dashboard.title == "Performance budget"' >/dev/null ||
   fail "Grafana has no provisioned dashboard 'Performance budget'"
 echo "ok    grafana            dashboard 'Performance budget'"
 
 # Grafana returns the newest annotations first; both tags must match.
-annotations="$(curl -fsS -u admin:admin --get localhost:3000/api/annotations \
+annotations="$(http -u admin:admin --get 127.0.0.1:3000/api/annotations \
   --data-urlencode "tags=${SLUG}" --data-urlencode "tags=${CONNECTIVITY}" --data-urlencode "limit=100")"
 [[ "$(jq length <<<"$annotations")" -gt 0 ]] || fail "Grafana has no run annotations tagged ${SLUG} and ${CONNECTIVITY}"
 latest="$(jq -r '.[0].time / 1000 | floor' <<<"$annotations")"
@@ -136,5 +146,5 @@ echo "ok    grafana            $(jq length <<<"$annotations") run annotations, t
 
 report="$(jq -r '.[0].text' <<<"$annotations" | { grep -o "http://localhost:8080[^'\" <]*" || true; } | head -n 1)"
 [[ -n "$report" ]] || fail "The latest annotation has no link to the report"
-curl -fsS -o /dev/null "$report" || fail "The report the annotation links to is not served: ${report}"
+http -o /dev/null "$report" || fail "The report the annotation links to is not served: ${report}"
 echo "ok    results            ${report}"
