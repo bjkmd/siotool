@@ -25,6 +25,7 @@ With Docker installed, run this from the repository root.
   The report includes video, filmstrips, request waterfalls and CPU timings.
 - The command exits with a nonzero status if an action throws or a step
   exceeds a limit.
+- [Read the report](#read-the-report) explains what to look at.
 - To compare runs over time, [start the Grafana stack](#monitoring).
 
 To use your local Chrome, run `RUNNER=npx ./scripts/run.sh`.
@@ -33,6 +34,46 @@ To use your local Chrome, run `RUNNER=npx ./scripts/run.sh`.
   [visual metrics dependencies](https://www.sitespeed.io/documentation/sitespeed.io/installation/).
 - A throttled profile then changes your machine’s network settings and
   needs sudo.
+
+## Read the report
+
+The report is sitespeed.io’s. siotool adds the step names, the budgets and
+its own timings.
+
+Start at **Budget**. Failing checks come first.
+
+![Budget tab of the report with one failing check](docs/img/report-budget.png)
+
+This run used 4× CPU throttling and tighter limits than the demo budgets,
+so that something fails.
+
+Then open the failing step under **Pages**.
+
+![Summary of one step with filmstrip and loading phases](docs/img/report-step.png)
+
+- **Summary** shows a filmstrip and where the time went.
+- **Waterfall** lists every request.
+- **CPU** shows what kept the main thread busy.
+- **Rendering** has the video. It prints each metric at the moment it happens.
+
+![Video of the product page loading, with metrics printed as they happen](docs/img/report-video.gif)
+
+To find a regression, open the last good run and the first slow one.
+Compare the videos first, then the waterfalls.
+
+### Custom timings in the report
+
+Steps 04–07 [time an interaction](#measure-an-interaction-without-a-page-load)
+instead of a page load. The report shows that timing in two places.
+
+**Metrics** lists the marks and the measure. The first number is when the
+interaction started, counted from the page load. `duration` is the result.
+
+![User Timing marks and the productListRendered measure in the Metrics tab](docs/img/report-user-timing.png)
+
+**Budget** checks it against its limit like any other metric.
+
+![Budget check of contactFormOpened, 259 ms against a limit of 230 ms](docs/img/report-budget-user-timing.png)
 
 ## Network profiles
 
@@ -258,6 +299,8 @@ the browser.
   descendants before 300 ms of quiet. The quiet period is excluded.
 
 Set the limit for `productListRendered` under `usertimings` in the group.
+The report shows the result under
+[Metrics and Budget](#custom-timings-in-the-report).
 
 - Use one timed interaction per step. The next call clears the previous measure.
 - If a spinner appears before the data, the timer can stop too early.
