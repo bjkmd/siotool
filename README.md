@@ -2,101 +2,151 @@
 
 [![CI](https://github.com/bjkmd/siotool/actions/workflows/ci.yml/badge.svg)](https://github.com/bjkmd/siotool/actions/workflows/ci.yml)
 
-UI performance tests for user journeys, built on [sitespeed.io](https://www.sitespeed.io/):
-page objects, performance budgets per network profile, and a plugin that turns
-the budget into metrics so a Grafana heatmap can show which page drifted away
-from its budget and when.
+siotool runs UI performance tests for user flows in Chrome with
+[sitespeed.io](https://www.sitespeed.io/) 44.7.0. It checks each measured
+step against its budget and can show results over time in Grafana.
 
-![Grafana dashboard: distance to budget per page](docs/img/dashboard.png)
+## Run the demo
 
-_Rows are the measured pages of the journey, columns are time: 14 runs. A
-cell shows how far the page was from its budget, for the rule that is closest
-to (or furthest over) its limit: green is within budget or less than 10 %
-over, yellow 10 % or more, red 20 % or more. For this screenshot the budgets
-were set 50-80 % above the medians of the machine, and the three runs between
-17:17 and 17:22 were executed with 4x CPU throttling to simulate a regression.
-The red cells in the second and fifth run are not staged: the product list
-took twice as long as usual to arrive. That is the noise an alert has to
-ignore._
+The demo measures 11 **steps** in one browser session. A step can be a page
+load or an action like opening a form.
 
-## What is in here
-
-| | |
-|---|---|
-| **Journeys as code** | A test reads like the user story: `productPage.openCart()`, `cartPage.deleteFirstItem()`, wrapped in `measure.start('09_CartPage_full')` / `measure.stop()`. Page objects hide the selectors, every action is logged, a failed action stores a screenshot and ends the run as failed. |
-| **In-page measurements** | Opening a dialog or filtering a list never shows up in navigation metrics. `timeUntilSettled` measures it inside the page with a `MutationObserver` and the User Timing API. |
-| **Budgets per network profile** | `PROFILE=4g` selects the throttling config and the matching budget file. One parameter for the CI job. |
-| **Budget metrics plugin** | sitespeed.io checks the budget and reports the verdict, but the limits never reach the time series database. `plugins/budget-metrics` publishes value, limit and distance for every rule to Graphite/Prometheus. |
-| **Monitoring stack** | `docker compose up` gives you graphite_exporter, Prometheus, Grafana with the dashboard provisioned, unit-tested alert rules and links from the graph to the HTML report with video. |
-
-```mermaid
-flowchart LR
-  subgraph run["Test run (hourly, per network profile)"]
-    J[Journey + page objects] --> S[sitespeed.io]
-    B[(budgets/&lt;profile&gt;.json)] --> S
-    S --> BP[budget plugin]
-    BP -- budget.result --> P[budget-metrics plugin]
-    P -- budget.pageSummary --> G[graphite plugin]
-  end
-  G -- Graphite protocol --> E[graphite_exporter]
-  E -- scrape --> PR[Prometheus]
-  PR --> GR[Grafana heatmap]
-  PR --> A[Alerts: red 3 runs in a row, run failed, no results]
-  S -- HTML, video, HAR --> R[(S3 / static hosting)]
-  S -- annotation with link --> GR
-  GR -. click a run .-> R
-```
-
-## Quick start
-
-Requirements: Docker. The throttled profiles (`4g`, `3g`) also need a Linux
-host, see [Network profiles and budgets](#network-profiles-and-budgets).
+With Docker installed, run this from the repository root.
 
 ```bash
-# Run the demo journey against https://www.demoblaze.com with the native network
 ./scripts/run.sh
+```
 
-# The same journey on a throttled 4g connection, checked against budgets/4g.json
+- Open the HTML report in `sitespeed-result/` to see which steps passed.
+  The report includes video, filmstrips, request waterfalls and CPU timings.
+- The command exits with a nonzero status if an action throws or a step
+  exceeds a limit.
+- To compare runs over time, [start the Grafana stack](#monitoring).
+
+To use your local Chrome, run `RUNNER=npx ./scripts/run.sh`.
+Video and visual metrics then require FFmpeg and the
+[visual metrics dependencies](https://www.sitespeed.io/documentation/sitespeed.io/installation/).
+
+## Network profiles
+
+`PROFILE` selects the network speed and the matching budget file.
+The default, `native`, leaves your connection unchanged.
+
+| Profile | Network settings | Performance budget |
+|---|---|---|
+| `native` | [config/native.json](config/native.json) | [budgets/native.json](budgets/native.json) |
+| `4g` | [config/4g.json](config/4g.json) | [budgets/4g.json](budgets/4g.json) |
+| `3g` | [config/3g.json](config/3g.json) | [budgets/3g.json](budgets/3g.json) |
+
+- [config/base.json](config/base.json) sets one iteration per run.
+  All steps share a browser cache.
+- The throttled Docker profiles use Linux `tc`. Load `ifb` on the host.
+  The script adds `--cap-add NET_ADMIN` to the container.
+
+```bash
+sudo modprobe ifb numifbs=1
 PROFILE=4g ./scripts/run.sh
 ```
 
-The HTML report with video, filmstrip, waterfall and CPU profile of every
-measured page is written to `sitespeed-result/`. The exit code is non-zero
-when an action fails or a budget is exceeded.
+## How budgets work
 
-With the monitoring stack:
+Each step has a **performance budget**, a set of limits on measurements
+such as load time and bytes transferred.
 
-```bash
-docker compose -f monitoring/docker-compose.yml up -d
-MONITORING=1 ./scripts/run.sh        # repeat a few times to get a history
-./scripts/check-monitoring.sh        # optional: did the run arrive everywhere? (needs jq)
+Suppose the shop’s main content should appear within 2.5 seconds.
+Give the first step, `01_LandingPage`, a Largest Contentful Paint (LCP)
+limit of 2,500 ms. An LCP of 2,600 ms fails that check.
+
+If the empty cart needs the same limit, put both steps in a **group**.
+A group is a list of steps that share limits.
+
+This example uses two steps from [budgets/native.json](budgets/native.json).
+
+```json
+{
+  "groups": {
+    "documentLoads": {
+      "pages": ["01_LandingPage", "02_CartPage_empty"],
+      "timings": { "largestContentfulPaint": 2500 },
+      "transferSize": { "total": 1000000 }
+    }
+  },
+  "budget": {
+    "01_LandingPage": { "transferSize": { "total": 2500000 } }
+  }
+}
 ```
 
-Then open Grafana at <http://localhost:3000> (the dashboard is the home page).
+`documentLoads` is our name for steps that load a new document.
+The `pages` list uses the step names from the journey.
 
-Without Docker: `RUNNER=npx ./scripts/run.sh` starts the same sitespeed.io
-version from npm and uses your local Chrome. Video and visual metrics
-then need ffmpeg and the
-[visual metrics dependencies](https://www.sitespeed.io/documentation/sitespeed.io/installation/).
+| Step | LCP limit | Transfer limit | Why |
+|---|---:|---:|---|
+| `01_LandingPage` | 2,500 ms | 2,500,000 bytes | The step overrides the group’s transfer limit. |
+| `02_CartPage_empty` | 2,500 ms | 1,000,000 bytes | Both limits come from the group. |
 
-## Repository layout
+**Where to edit a limit**
 
-```
-journeys/                 user journeys, one file per scenario
-lib/                      page objects, actions wrapper, same-page measurements, in-page timing
-plugins/budget-metrics/   sitespeed.io plugin: budget result -> metrics
-config/                   sitespeed.io settings: base + one file per network profile
-budgets/                  performance budget per network profile
-monitoring/               graphite_exporter, Prometheus, Grafana dashboard, alert rules and their tests
-deploy/                   Dockerfile and example Kubernetes CronJob
-scripts/                  run a journey for one profile; check the monitoring pipeline
-test/                     unit tests
-```
+1. For all steps, set a default directly under `budget`.
+2. For several steps, set a shared limit in their group.
+3. For one step, set the limit under its name in `budget`.
 
-## Writing a journey
+For each metric, the most specific setting wins.
+
+### Demo budgets
+
+Opening the form and filtering products keep the current document.
+The script [times those interactions](#measure-an-interaction-without-a-page-load)
+separately from the page load.
+
+| Group | Steps | What the budget checks |
+|---|---|---|
+| `documentLoads` | 01–03, 08–11 | Page load timings, request count and bytes transferred |
+| `contactForm` | 04 | Time to open the contact form (`contactFormOpened`) |
+| `categoryFilter` | 05–07 | Time to update the list (`productListRendered`), request count and bytes transferred |
+
+Steps 10 and 11 include the click to delete an item and the server request.
+Page load timings start with the reload, after the server confirms deletion.
+
+**Time limits by network profile**
+
+| Measurement | `native` | `4g` | `3g` |
+|---|---:|---:|---:|
+| Largest Contentful Paint (LCP) | 2,500 ms | 4,000 ms | 6,000 ms |
+| First Contentful Paint (FCP) | 1,800 ms | 3,000 ms | 4,500 ms |
+| Time to First Byte (TTFB) | 800 ms | 1,800 ms | 2,500 ms |
+| `contactFormOpened` | 600 ms | 600 ms | 600 ms |
+| `productListRendered` | 1,000 ms | 2,000 ms | 4,000 ms |
+
+- On all profiles, document loads and category filters allow 40 requests
+  and 1 MB per step.
+- Step 01 allows 2.5 MB (2,500,000 bytes). The 40-request limit still applies.
+
+For your own site, run each profile ten times on the intended runner.
+Take the median per step and metric, then add the slowdown you can accept.
+
+## Write a journey
+
+A **journey** is a script that performs a user’s actions in the browser.
+The [demo](journeys/demoblaze.mjs) opens [Demoblaze](https://www.demoblaze.com),
+filters products, adds items to the cart and removes two of them.
+
+Put each script in `journeys/`. Keep selectors and browser actions in
+[page objects](lib/pages/demoblaze.mjs).
+
+- Wrap each step you want to measure in `commands.measure.start(name)`
+  and `commands.measure.stop()`. Actions outside those calls can set up
+  the next step, such as filling the cart.
+- Give each step a unique name. Use that name in exactly one group in
+  each budget file. It also appears in the HTML report and Grafana.
+
+The first four steps in [journeys/demoblaze.mjs](journeys/demoblaze.mjs)
+open the shop, visit the empty cart, return home and open the contact form.
 
 ```js
-// journeys/demoblaze.mjs
+import { CartPage, HomePage, LandingPage } from '../lib/pages/demoblaze.mjs';
+import { measureSamePage } from '../lib/samePage.mjs';
+
 export default async function demoblazeJourney(context, commands) {
   const landingPage = new LandingPage(context, commands);
   const homePage = new HomePage(context, commands);
@@ -110,60 +160,69 @@ export default async function demoblazeJourney(context, commands) {
   await landingPage.openCart();
   await commands.measure.stop();
 
+  await commands.measure.start('03_HomePage');
+  await cartPage.openHome();
+  await commands.measure.stop();
+
   await commands.measure.start('04_HomePage_ContactForm');
   await measureSamePage(commands);
   await homePage.openContactForm();
   await commands.measure.stop();
-  // ...
 }
 ```
 
-- **`commands.measure.start(name)` ... `commands.measure.stop()`** is one
-  measured page, however many actions are in between. The name is what the
-  page is called in the report, in the budget file, in the Graphite key and on
-  the heatmap. If an action throws, the script ends there: sitespeed.io marks
-  the run as failed, the pages measured so far are still reported and the
-  exit code is non-zero.
-  A second journey is another file in `journeys/`, started with
-  `TEST=journeys/<name>.mjs ./scripts/run.sh`. Its measurements need a place
-  in the budget files; `npm test` names the ones that have none.
-- **Page objects** ([lib/pages/demoblaze.mjs](lib/pages/demoblaze.mjs)): one
-  class per page, one method per thing a user can do there, so the journey
-  has no selectors in it.
-- **`Actions`** ([lib/actions.mjs](lib/actions.mjs)) wraps the browsertime
-  commands: one log line per action with the page object that issued it. When
-  an action fails, a screenshot of that moment is stored in the result folder
-  and the log names it (`error_<n>_<page object>_<action>.jpg`; it is filed
-  under the page the browser was on, not under the failing measurement).
+### Run a second journey
 
+- `TEST` selects the script to run.
+- `SLUG` names the test in Grafana’s **Test** menu and in Prometheus alerts.
+  Give each journey its own name and reuse it across runs.
+
+Changing `TEST` alone leaves `SLUG=demoblaze`. If two journeys share that
+name and network profile, Prometheus can miss a stopped journey because
+the other one still reports results.
+
+For example, after creating `journeys/checkout.mjs` and starting the
+[monitoring stack](#monitoring), run the new journey as `checkout`.
+
+```bash
+TEST=journeys/checkout.mjs SLUG=checkout MONITORING=1 ./scripts/run.sh
 ```
+
+### Debug a step
+
+[Actions](lib/actions.mjs) logs each action with the page object that called it.
+
+```text
 INFO: Start to measure 05_HomePage_Laptops
 INFO: [HomePage] timeUntilSettled productListRendered #tbodyid
 INFO: [HomePage] clickAndWait link:Laptops
 INFO: [HomePage] productListRendered took 66 ms
 ```
 
-To debug a journey run it with a visible browser and
-`RUNNER=npx ./scripts/run.sh --debug`: the script pauses at every
-`commands.debug.breakpoint()` with DevTools open.
+- If an action throws, the journey stops. Look for
+  `error_<n>_<page object>_<action>.jpg` in the results for the browser’s
+  current URL. The log says whether the screenshot was saved.
+- Run `RUNNER=npx ./scripts/run.sh --debug` to open DevTools and pause at
+  `commands.debug.breakpoint()`. Enter `browsertime.pause = false` in the
+  console to continue.
 
-### Measuring several actions on the same page
+### Measure an interaction without a page load
 
-A measurement does not have to navigate. Two details make that work:
+Opening the contact form sends no request. A step with no network
+requests may be missing from the HTTP Archive (HAR).
 
-1. **A measurement needs its own page in the HAR.** It gets one only if the
-   browser reported a navigation and sent at least one request while it was
-   running. A dialog that opens client side does neither, a button that
-   only fetches data does the second but not the first. sitespeed.io then
-   logs `Could not add meta data to the HAR, miss page N` and
-   `PageIndex out of range`, and the HAR no longer matches the measurements.
-   `measureSamePage(commands)` ([lib/samePage.mjs](lib/samePage.mjs)), called
-   right after `measure.start`, issues a same-document navigation to the
-   current URL plus one `HEAD` request, which is enough. The URL does not
-   change.
-2. **Navigation metrics are meaningless for such a measurement** because the document
-   was loaded long before: LCP, FCP and TTFB just repeat the last page load.
-   Measure the interaction itself:
+Call [`measureSamePage(commands)`](lib/samePage.mjs) immediately after
+`measure.start`, as in step 04.
+
+1. The helper clears timing entries from the previous interaction.
+2. It calls `history.replaceState` with the current URL to signal a navigation
+   without leaving the page.
+3. It sends a `HEAD` request to that URL so Chrome has a request to record.
+
+If the log says `Could not add meta data to the HAR, miss page N` or
+`PageIndex out of range`, check that the HAR pages match the measured steps.
+
+For the category filter, watch the element that contains the product list.
 
 ```js
 // lib/pages/demoblaze.mjs
@@ -172,255 +231,154 @@ await this.actions.timeUntilSettled('productListRendered', '#tbodyid', () =>
 );
 ```
 
-[lib/userTiming.mjs](lib/userTiming.mjs) puts a `MutationObserver` on the
-element, takes the start from the timestamp of the pointer or key event itself
-(the WebDriver round trip is not part of the result) and the end from the last
-mutation once the element has been quiet for 300 ms. Both are stored as User
-Timing marks with a measure between them, so the value appears in the report,
-in the Chrome trace, in Graphite, and can have a budget.
+[`timeUntilSettled`](lib/userTiming.mjs) records a User Timing measure in
+the browser.
 
-It measures until the DOM stops changing, not until the pixels are painted or
-the images of the new markup are loaded. An element that changes in two phases
-further apart than the quiet time (spinner first, data later) is reported
-after the first phase: watch the element that only changes with the data, or
-raise `quiet`.
+- **Start** — the first `pointerdown`, `mousedown`, `keydown` or `click` event.
+- **End** — the last change a `MutationObserver` sees on `#tbodyid` or its
+  descendants before 300 ms of quiet. The quiet period is excluded.
 
-Why not something built in? Interaction to Next Paint ends at the first paint
-after the input, which for a list that arrives with an API response is the
-click feedback, not the list. Element Timing needs an `elementtiming`
-attribute in the markup of the application under test. Visual metrics need
-the video and say that pixels changed, not which part of the page it was.
-This needs nothing from the application and names the element.
+Set the limit for `productListRendered` under `usertimings` in the group.
 
-What it is good for: in one of the runs for this README the shop's API needed
-two seconds instead of the usual 50 ms to answer a category request.
-`productListRendered` was 1998 ms and its budget failed. The navigation
-metrics of that measurement cannot show this.
-
-## Network profiles and budgets
-
-```
-config/base.json      browser, video, visual metrics, CPU, plugin
-config/native.json    extends base, no throttling,  budgets/native.json
-config/4g.json        extends base, 4g throttling,  budgets/4g.json
-config/3g.json        extends base, 3g throttling,  budgets/3g.json
-```
-
-A budget is only meaningful for the network it was set for, so each profile
-has its own file. Budgets are grouped by what a measurement does:
-
-```json
-{
-  "budget": {
-    "01_LandingPage": { "transferSize": { "total": 2500000 } }
-  },
-  "groups": {
-    "documentLoads": {
-      "pages": ["01_LandingPage", "02_CartPage_empty", "..."],
-      "requests": { "total": 40 },
-      "transferSize": { "total": 1000000 },
-      "timings": { "largestContentfulPaint": 2500, "firstContentfulPaint": 1800, "backEndTime": 800 }
-    },
-    "categoryFilter": {
-      "pages": ["05_HomePage_Laptops", "06_HomePage_Monitors", "07_HomePage_Phones"],
-      "requests": { "total": 40 },
-      "transferSize": { "total": 1000000 },
-      "usertimings": { "productListRendered": 1000 }
-    },
-    "contactForm": {
-      "pages": ["04_HomePage_ContactForm"],
-      "usertimings": { "contactFormOpened": 600 }
-    }
-  }
-}
-```
-
-Measurements that load a document get navigation timings, measurements that
-only change the page get a user timing.
-
-The limits in this repository are deliberately loose. For the native profile
-LCP, FCP and TTFB use the "good" thresholds web.dev publishes (2.5 s, 1.8 s,
-0.8 s), for 4g the "needs improvement" ones (4 s, 3 s, 1.8 s); the rest is my
-own choice. Those thresholds are meant for field data, and the demo shop
-loads in a fraction of them, so these budgets only catch a page that falls
-apart. That is on purpose: CI runs on shared runners against a shop I do not
-control, and a tight limit there would test the runner. For an application
-you own, derive the limit from its baseline, as it was done for the
-screenshot above: run the journey ten times on the machine that will run it,
-take the median per page and add the margin you are willing to lose. Keep in
-mind that the browser session continues through the journey, so every page
-after the first is measured with a warm cache, like a visitor who clicks
-through the shop.
-
-sitespeed.io matches a budget to a page by its name and says nothing when a
-name matches no page; a user timing that does not exist is only a line in the
-log. [test/budgets.test.mjs](test/budgets.test.mjs) therefore checks that
-every `measure.start` name of the journeys is in exactly one group of every
-budget file and that every budgeted user timing is measured by a page object,
-so a rename cannot silently drop a budget.
-
-Throttling uses `tc`. It needs a Linux host with the `ifb` kernel module
-(`sudo modprobe ifb numifbs=1`) and `--cap-add NET_ADMIN` for the container,
-which the run script adds.
-
-## The budget metrics plugin
-
-sitespeed.io evaluates the budget at the end of a run and hands the outcome
-to the HTML report, the JUnit/TAP/JSON output, a webhook and the exit code.
-The measured values reach the time series database, the limits and the
-verdict do not. A dashboard therefore cannot show how close a page is to its
-budget over time, and an alert cannot ask for "three runs in a row".
-
-[plugins/budget-metrics](plugins/budget-metrics/index.mjs) listens for the
-`budget.result` message on the sitespeed.io message queue and posts one
-`budget.pageSummary` message per page. The Graphite plugin forwards
-`*.pageSummary` messages, so no second connection is needed:
-
-```
-sitespeed_io.default.demoblaze.pageSummary.www_demoblaze_com.08_ProductPage.budget.chrome.4g.timings.Largest_Contentful_Paint.value        2710
-sitespeed_io.default.demoblaze.pageSummary.www_demoblaze_com.08_ProductPage.budget.chrome.4g.timings.Largest_Contentful_Paint.limit        4000
-sitespeed_io.default.demoblaze.pageSummary.www_demoblaze_com.08_ProductPage.budget.chrome.4g.timings.Largest_Contentful_Paint.diffPercent  -32.25
-sitespeed_io.default.demoblaze.pageSummary.www_demoblaze_com.08_ProductPage.budget.chrome.4g.timings.Largest_Contentful_Paint.passed       1
-```
-
-`diffPercent` is `(value - limit) / limit`: positive means over budget. For
-budgets with a lower bound (scores) the sign is flipped, so positive always
-means "worse than the budget". A rule with the limit 0 has no percentage; it
-is published with `value`, `limit` and `passed` only and counts in the "Rules
-over budget" panel, not on the heatmap. Every page also gets
-`...budget.chrome.4g.run.timestamp`, the time of the run, so the dashboard can
-tell how old its picture is.
-
-Three things worth knowing if you write a plugin like this:
-
-- The Graphite plugin forwards a message only if the second part of its type
-  is `pageSummary` or `summary` (`run` can be switched on), and it adds
-  browser and connectivity to the key only for its own list of built-in
-  tools. That is why the plugin uses the type `budget.pageSummary` and puts
-  browser and connectivity into the data.
-- The budget result knows a page only by its alias. The plugin remembers URL
-  and group of every `browsertime.pageSummary` to give its own message the
-  fields Graphite builds the key from.
-- In a script with several pages sitespeed.io 44.7 reports the request and
-  size rules of a page more than once: the budget page of the HTML report and
-  the "N working" line of the log count every copy. The plugin publishes each
-  rule once.
-
-The plugin has no dependencies and is enabled in `config/base.json`
-(`plugins.add`). To use it elsewhere copy the folder and add
-`--plugins.add ./plugins/budget-metrics/index.mjs`.
+- Use one timed interaction per step. The next call clears the previous measure.
+- If a spinner appears before the data, the timer can stop too early.
+  Narrow the selector or increase `quiet`.
+- The timer tracks DOM changes. Painting and image downloads can finish later.
 
 ## Monitoring
 
-[monitoring/docker-compose.yml](monitoring/docker-compose.yml) starts:
+Use the [Compose stack](monitoring/docker-compose.yml) on a trusted network.
+It publishes ports on all interfaces by default.
 
-| Service | Role |
-|---|---|
-| `graphite-exporter` | Accepts the Graphite protocol from sitespeed.io and exposes Prometheus metrics. [mapping.yml](monitoring/graphite-exporter/mapping.yml) turns key parts into labels (`page`, `connectivity`, `metric`, ...) and drops the thousands of keys the dashboard does not use. |
-| `prometheus` | Scrapes the exporter and evaluates the [alert rules](monitoring/prometheus/alerts.yml). |
-| `grafana` | Dashboard and data source are provisioned. |
-| `results` | nginx serving `sitespeed-result/`, the local stand-in for an S3 bucket. |
+```bash
+docker compose -f monitoring/docker-compose.yml up -d
+MONITORING=1 ./scripts/run.sh
+./scripts/check-monitoring.sh  # optional, needs curl and jq
+```
 
-The dashboard is built for one workflow:
+Open [Grafana](http://localhost:3000) and repeat the run to build a history.
+Viewing is anonymous. The admin login is `admin`/`admin`.
 
-1. The **heatmap** (Grafana's status history panel) shows the measured pages
-   against time for the selected network profile. With "Budget metric: All" a
-   cell is the worst rule of that page; pick one metric to follow it alone. A
-   page that turns yellow or red is easy to spot.
-2. Pick that page in the **Page** drop-down. The panels and collapsed rows
-   below show its budget rules over time and its standard sitespeed.io
-   metrics: navigation and user timings, visual metrics, CPU time per category
-   and long tasks, requests and size per content type.
-3. Every run leaves an **annotation** with a link to its HTML report. Open the
-   last green run and the first red one and compare the videos side by side.
+![Grafana heatmap showing distance to budget by step](docs/img/dashboard.png)
 
-The exporter repeats the last result of a test for 90 minutes and then drops
-it, so with hourly runs the series have no gaps while the test is healthy. A
-hole in the heatmap means the test did not report, and "Last run" shows the
-age of what you are looking at.
+- Rows are steps and columns are time intervals. With **Budget metric**
+  set to **All**, each cell shows the worst percentage for that step.
+- Yellow starts at 10% over budget and red at 20%. A smaller overrun
+  stays green even though it fails the budget check.
+- Choose a **Page** to inspect timings, CPU usage, long tasks, requests
+  and transfer sizes. Open a blue marker for the HTML report and video.
 
-### Alerts and noise
+The screenshot shows 14 runs in 35 minutes with budgets 50–80% above the
+machine’s medians. Three runs between 17:17 and 17:22 used 4× CPU throttling.
 
-A single run of a browser test is noisy, so a single slow run changes nothing
-but the colour of one cell: the heatmap only turns yellow from 10 % over
-budget, and the budget alert needs three runs in a row.
-
-How noisy? The screenshot at the top is 14 runs from one machine within 35
-minutes, 11 of them without throttling. In those 11:
-
-| | Median | Lowest - highest |
+| Service | Port | Role |
 |---|---|---|
-| LCP of the landing page (cold cache) | 208 ms | 176 - 472 ms |
-| LCP of the six pages after it | 100 - 228 ms | within about ±20 % of the median on five pages, +50 % once on the sixth |
-| `productListRendered` (waits for the shop's API) | 69 - 81 ms | 61 - 178 ms |
-| `contactFormOpened` (no network involved) | 169 ms | 160 - 171 ms |
+| `graphite-exporter` | 9109, [9108](http://localhost:9108/metrics) | Accepts Graphite data and exposes [mapped metrics](monitoring/graphite-exporter/mapping.yml). |
+| [Prometheus](http://localhost:9090) | 9090 | Scrapes the exporter every 15 seconds, stores metrics and evaluates alerts. |
+| [Grafana](http://localhost:3000) | 3000 | Displays the dashboard and links to reports. |
+| `results` (nginx) | 8080 | Serves the HTML reports in `sitespeed-result/`. |
 
-Three of the eleven runs exceeded a budget, two of them by more than 20 %,
-each time in the category filter and never in consecutive runs. The three
-throttled runs put four pages into the red three times in a row. An alert on
-a single run would have called somebody twice for nothing; three in a row
-tells the two apart. The price is time: with hourly runs the alert comes two
-hours after the first red cell, and the heatmap is where it shows earlier.
-One machine and one afternoon: an illustration, not a statistic.
+The exporter repeats each value for up to 90 minutes. One run can fill
+several cells, and skipped steps can still show old results.
 
-| Alert | Fires when |
+[scripts/check-monitoring.sh](scripts/check-monitoring.sh) checks metrics,
+alert rules, the dashboard API and a report link.
+
+- Earlier runs or other profiles with the same `SLUG` can pass.
+- The script skips dashboard queries.
+
+### Alerts
+
+View the [alert rules](monitoring/prometheus/alerts.yml) in
+[Prometheus](http://localhost:9090/alerts). Compose doesn’t include Alertmanager.
+
+| Alert | When it fires |
 |---|---|
-| `PerformanceBudgetExceeded` | A rule was red on the heatmap (20 % or more over budget) in three runs in a row. A missed run in between neither resets the count nor adds to it. |
-| `PerformanceTestFailed` | An action of the last run threw an error. The pages before it are still reported, the pages after it are not. This one does react to a single run: it is about the test, not about a measurement. |
-| `PerformanceTestNotReporting` | Nothing arrived for more than 90 minutes. A dashboard without red cells is otherwise indistinguishable from a test that stopped running. |
-| `PerformanceMetricsExporterDown` | Prometheus cannot scrape the exporter. |
+| `PerformanceBudgetExceeded` | In the last 130 minutes, every sample for a rule was at least 20% over budget and the step’s run timestamp changed at least twice. |
+| `PerformanceTestFailed` | At least one reported step carries the Browsertime failure flag. |
+| `PerformanceTestNotReporting` | A test and profile seen in the past three days have no active budget results for 15 minutes, usually 105 minutes after the last result. |
+| `PerformanceMetricsExporterDown` | Prometheus can’t scrape the exporter for five minutes. |
 
-The rules have [unit tests](monitoring/prometheus/alerts.test.yml)
-(`promtool test rules`) for the cases that are easy to get wrong: three red
-runs fire and a green fourth run ends it, one or two red runs followed by
-silence stay quiet, a missed run does not reset the count. The compose file
-has no Alertmanager: firing alerts are visible in Prometheus and in the
-"Firing alerts" panel, and where they should be routed depends on the
-installation.
+**Known limits**
 
-## Running it for real
+- The budget alert approximates three hourly runs. A gap can clear it early.
+- A new metric can trigger it on its first sample because all rules for a
+  step share one timestamp.
+- A new test that never reports a step can fail silently.
+- The **Firing alerts** panel omits exporter outages. Check Prometheus.
 
-Scheduled runs need two more things than the demo; both are flags of
-sitespeed.io:
+### Budget metrics plugin
 
-- **A scheduler.** [deploy/Dockerfile](deploy/Dockerfile) bakes journeys,
-  budgets and the plugin into the official image, and
-  [deploy/k8s/cronjob.yaml](deploy/k8s/cronjob.yaml) is an example CronJob
-  that runs one network profile every hour. Two browsers on one node measure
-  each other, so the profiles start at different minutes and an anti-affinity
-  rule keeps their pods on different nodes. Credentials come from a secret
-  through the environment, not through the argument list.
-- **Result storage.** `--s3.bucketname` uploads the HTML report and
-  `--resultBaseURL` tells sitespeed.io where humans can reach it, which is
-  what the Grafana annotations link to.
+The HTML report includes budget results. Use `--budget.output` for JUnit,
+TAP or JSON, or `--webhook.url` for a summary.
 
-A run is one iteration; the smoothing happens over consecutive runs (see
-[Alerts and noise](#alerts-and-noise)).
+With Graphite configured, [plugins/budget-metrics](plugins/budget-metrics/index.mjs)
+publishes each rule’s numeric results.
 
-What is verified and what is not: the image from the Dockerfile runs the
-journey in CI, reports to the compose stack, and
-[scripts/check-monitoring.sh](scripts/check-monitoring.sh) checks every hop:
-exporter mapping, Prometheus, alert rules, dashboard, annotations, report
-link. The CronJob manifest is an example. It has not been run against a
-cluster from this repository, and neither has the upload to S3.
+- `value` is the measurement and `limit` is its budget.
+- `passed` is 1 for a pass and 0 for a failure.
+- For a maximum, `diffPercent = 100 × (value - limit) / abs(limit)`.
+  For a minimum, reverse the sign. Positive values mean the rule failed.
+- A zero limit has no percentage. The rule still counts toward the totals
+  but doesn’t appear on the heatmap.
+
+An LCP of 2,710 ms against a 4,000 ms limit gives `diffPercent=-32.25`.
+
+[config/base.json](config/base.json) enables the plugin. To reuse it, copy the
+folder and pass `--plugins.add ./plugins/budget-metrics/index.mjs`. No npm
+install is needed.
+
+## Scheduled runs
+
+[deploy/Dockerfile](deploy/Dockerfile) packages the tests, budgets and plugin
+in the official sitespeed.io image.
+
+```bash
+docker build -f deploy/Dockerfile -t siotool .
+```
+
+The [example Kubernetes CronJob](deploy/k8s/cronjob.yaml) runs `4g` hourly.
+It sets `--budget.suppressExitCode=true` so a budget breach alone doesn’t
+fail the job.
+
+- Replace the image, service addresses and Secret references.
+- Load `ifb` on nodes that run throttled profiles.
+- Set `--s3.bucketname` and `--s3.region` for report uploads.
+- Point `--resultBaseURL` at an address Grafana users can open.
+  For a private bucket, use a proxy or CDN.
+
+Use one CronJob per profile and stagger the schedules. Pod anti-affinity
+keeps concurrent tests on separate nodes.
 
 ## Development
+
+Use Node.js 22.13 or later in the 22.x series, or Node.js 24+.
+The [alert tests](monitoring/prometheus/alerts.test.yml) require `promtool`.
 
 ```bash
 npm ci
 npm run lint
-npm test        # plugin, in-page timing, budget files against the journey
+npm test
+promtool test rules monitoring/prometheus/alerts.test.yml
 ```
 
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) lints, runs the unit
-tests and the alert rule tests, runs the journey with the `native` and `4g`
-profiles against their budgets, and runs it once more from the built image
-against the monitoring stack. The HTML reports are attached to the workflow
-run as artifacts.
+[test/budgets.test.mjs](test/budgets.test.mjs) checks group membership
+and User Timing names. It recognizes only single-quoted names.
 
-The journey jobs test a public demo shop that this repository does not
-control. A red job can be the shop having a slow minute, which is what a
-budget is there to show: look at the report before blaming the code.
+Check each step in the report. If a User Timing is missing, sitespeed.io
+logs an error and skips the rule.
+
+**[CI checks](.github/workflows/ci.yml)**
+
+- Lint, [unit tests](test/), Prometheus configuration and alert rules.
+- The `native` and `4g` journeys against their budgets. CI keeps the reports
+  for 14 days.
+- The built image on `native` against Compose, followed by
+  `./scripts/check-monitoring.sh`.
+
+CI skips `3g`, Kubernetes and S3 uploads.
+
+The shop is a public site. If a job fails, check the report for delays there.
 
 ## License
 
