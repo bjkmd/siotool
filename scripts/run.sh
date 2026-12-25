@@ -44,8 +44,9 @@ if [[ "$MONITORING" == 1 ]]; then
     graphite_host=graphite-exporter
     grafana_host=grafana
   else
-    graphite_host=localhost
-    grafana_host=localhost
+    # The compose file publishes its ports on 127.0.0.1 only; localhost may resolve to ::1 first.
+    graphite_host=127.0.0.1
+    grafana_host=127.0.0.1
   fi
   args+=(
     --graphite.host "${GRAPHITE_HOST:-$graphite_host}"

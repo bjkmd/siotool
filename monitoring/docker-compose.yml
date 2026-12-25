@@ -7,8 +7,9 @@
 #   Grafana http://localhost:3000 (admin/admin), Prometheus http://localhost:9090
 #
 # Metrics and run annotations survive `down`; `down -v` starts from scratch.
-# This is a demo for one machine: Grafana is readable without login and there
-# is no Alertmanager, alerts are only visible in Prometheus and on the dashboard.
+# This is a demo for one machine: the ports are only open on 127.0.0.1, Grafana
+# is readable without login and there is no Alertmanager, alerts are only
+# visible in Prometheus and on the dashboard.
 name: siotool-monitoring
 
 services:
@@ -22,8 +23,8 @@ services:
     volumes:
       - ./graphite-exporter/mapping.yml:/etc/graphite-exporter/mapping.yml:ro
     ports:
-      - '9109:9109' # Graphite plaintext protocol, sitespeed.io writes here
-      - '9108:9108' # /metrics
+      - '127.0.0.1:9109:9109' # Graphite plaintext protocol, sitespeed.io writes here
+      - '127.0.0.1:9108:9108' # /metrics
 
   prometheus:
     image: prom/prometheus:v3.17.0
@@ -36,7 +37,7 @@ services:
       - ./prometheus:/etc/prometheus:ro
       - prometheus-data:/prometheus
     ports:
-      - '9090:9090'
+      - '127.0.0.1:9090:9090'
     depends_on:
       - graphite-exporter
 
@@ -54,7 +55,7 @@ services:
       # The run annotations with the links to the reports live in Grafana's database.
       - grafana-data:/var/lib/grafana
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
     depends_on:
       - prometheus
 
@@ -63,7 +64,7 @@ services:
     volumes:
       - ../sitespeed-result:/usr/share/nginx/html:ro
     ports:
-      - '8080:80'
+      - '127.0.0.1:8080:80'
 
 volumes:
   prometheus-data:

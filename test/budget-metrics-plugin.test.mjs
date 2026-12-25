@@ -54,12 +54,29 @@ test('publishes one budget.pageSummary per page with the fields Graphite builds 
   assert.equal(message.group, 'shop_example');
 
   const { run, ...rules } = message.data.chrome['4g'];
+  assert.ok(run.timestamp >= before && run.timestamp <= before + 5);
   assert.deepEqual(rules, {
     timings: {
-      Largest_Contentful_Paint: { value: 2710, limit: 4000, passed: 1, diffPercent: -32.25 }
+      Largest_Contentful_Paint: {
+        value: 2710,
+        limit: 4000,
+        passed: 1,
+        diffPercent: -32.25,
+        timestamp: run.timestamp
+      }
     }
   });
-  assert.ok(run.timestamp >= before && run.timestamp <= before + 5);
+});
+
+test('a rule without a percentage gets no timestamp of its own', () => {
+  const { plugin, queue, posted } = setup(options);
+  const url = 'https://shop.example/';
+  const errors = { ...lcp, metric: 'Console errors', type: 'requests', value: 0, limit: 0 };
+
+  plugin.processMessage({ type: 'browsertime.pageSummary', url, group: 'shop_example' }, queue);
+  plugin.processMessage({ type: 'budget.result', data: { working: { [url]: [errors] }, failing: {} } }, queue);
+
+  assert.deepEqual(posted[0].data.chrome['4g'].requests.Console_errors, { value: 0, limit: 0, passed: 1 });
 });
 
 test('a page without alias is found by its URL', () => {
