@@ -247,14 +247,18 @@ Set the limit for `productListRendered` under `usertimings` in the group.
 
 ## Monitoring
 
-Use the [Compose stack](monitoring/docker-compose.yml) on a trusted network.
-It publishes ports on all interfaces by default.
+The [Compose stack](monitoring/docker-compose.yml) is for one machine: its
+ports are only open on 127.0.0.1.
 
 ```bash
 docker compose -f monitoring/docker-compose.yml up -d
 MONITORING=1 ./scripts/run.sh
 ./scripts/check-monitoring.sh  # optional, needs curl and jq
 ```
+
+For another profile, pass it to both scripts:
+`PROFILE=4g MONITORING=1 ./scripts/run.sh`, then
+`PROFILE=4g ./scripts/check-monitoring.sh`.
 
 Open [Grafana](http://localhost:3000) and repeat the run to build a history.
 Viewing is anonymous. The admin login is `admin`/`admin`.
@@ -281,11 +285,19 @@ machine’s medians. Three runs between 17:17 and 17:22 used 4× CPU throttling.
 The exporter repeats each value for up to 90 minutes. One run can fill
 several cells, and skipped steps can still show old results.
 
-[scripts/check-monitoring.sh](scripts/check-monitoring.sh) checks metrics,
-alert rules, the dashboard API and a report link.
+[scripts/check-monitoring.sh](scripts/check-monitoring.sh) checks recent
+results of one `SLUG` and `PROFILE`:
 
-- Earlier runs or other profiles with the same `SLUG` can pass.
-- The script skips dashboard queries.
+- the exporter has every metric family, and page and rule results less than
+  10 minutes old;
+- Prometheus has scraped that result;
+- all alert and recording rules are loaded and healthy;
+- the dashboard is provisioned;
+- the newest run annotation is fresh and its report link works.
+
+It doesn't check that every step arrived, and it doesn't run the dashboard
+queries. A previous run of the same test and profile can pass within the
+10-minute window: the script doesn't link an annotation to a specific run.
 
 ### Alerts
 
@@ -294,16 +306,20 @@ View the [alert rules](monitoring/prometheus/alerts.yml) in
 
 | Alert | When it fires |
 |---|---|
-| `PerformanceBudgetExceeded` | In the last 130 minutes, every sample for a rule was at least 20% over budget and the step’s run timestamp changed at least twice. |
+| `PerformanceBudgetExceeded` | All samples of a rule in the last 130 minutes were at least 20% over budget, and the rule’s timestamp changed at least twice. |
 | `PerformanceTestFailed` | At least one reported step carries the Browsertime failure flag. |
 | `PerformanceTestNotReporting` | A test and profile seen in the past three days have no active budget results for 15 minutes, usually 105 minutes after the last result. |
 | `PerformanceMetricsExporterDown` | Prometheus can’t scrape the exporter for five minutes. |
 
 **Known limits**
 
-- The budget alert approximates three hourly runs. A gap can clear it early.
-- A new metric can trigger it on its first sample because all rules for a
-  step share one timestamp.
+- With hourly runs, a previous result below 20% can delay the budget alert by
+  about 10 minutes. The first new result below 20% clears it.
+- The budget alert stays active for up to 70 minutes after the last
+  confirmation. This usually covers one missed run. A late result can still
+  leave a gap.
+- `PerformanceTestNotReporting` tracks the whole test and profile. It won’t
+  notice a single missing rule.
 - A new test that never reports a step can fail silently.
 - The **Firing alerts** panel omits exporter outages. Check Prometheus.
 
@@ -321,6 +337,8 @@ publishes each rule’s numeric results.
   For a minimum, reverse the sign. Positive values mean the rule failed.
 - A zero limit has no percentage. The rule still counts toward the totals
   but doesn’t appear on the heatmap.
+- `timestamp` is the time of the run, for rules with a percentage. The
+  budget alert uses it to count the runs of each rule.
 
 An LCP of 2,710 ms against a 4,000 ms limit gives `diffPercent=-32.25`.
 

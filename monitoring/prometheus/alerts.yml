@@ -1,34 +1,43 @@
-# The exporter keeps a result for 90 minutes (docker-compose.yml), the tests
-# run every hour. A series therefore has no gaps while its test is healthy and
-# ends 90 minutes after the last run that reported it.
+# The exporter keeps a result for up to 90 minutes after it was published
+# (docker-compose.yml), the tests run every hour. A series therefore has no gaps
+# while its test is healthy and ends up to 90 minutes after the last run that
+# reported it.
 groups:
   - name: performance-budget
     rules:
-      # A rule was red on the heatmap (20 % or more over budget) in three runs
-      # in a row. One noisy run does not alert anybody.
+      # A rule was red on the heatmap (20 % or more over budget) in three of
+      # its runs in a row. One noisy run does not alert anybody.
       #
-      #   min_over_time(...) >= 20    every result of the last 130 minutes was
-      #                               red; with hourly runs that window holds
-      #                               three of them
-      #   changes(...) >= 2           and they really were three runs: the page
-      #                               reported three different run timestamps.
-      #                               Without this a single red result that is
-      #                               followed by silence would count as "all red".
+      # The recording rule is true while three red results are confirmed:
       #
-      # A missed run neither resets the alert nor counts as a red one. The alert
-      # ends with the first run that is not red, or about an hour after the page
-      # stopped reporting.
-      - alert: PerformanceBudgetExceeded
+      #   min_over_time(...) >= 20    every sample of the rule in the last 130
+      #                               minutes was red; with hourly runs that
+      #                               window holds about three results
+      #   changes(...) >= 2           and they came from three runs: the rule
+      #                               itself reported three different run times.
+      #                               The page's time is not enough, a rule that
+      #                               is new in the budget would count the runs
+      #                               of the page before it existed.
+      #
+      # The alert then stays as long as every sample of the last 70 minutes is
+      # red and a confirmation happened in that time. That usually covers one
+      # missed run; a late result after it can still leave a gap. The first
+      # result under 20 % ends it at once. A result below 20 % before the red
+      # ones delays it by about 10 minutes, until that result leaves the window.
+      - record: sitespeed:budget_red:confirmed
         expr: |
           min_over_time(sitespeed_budget_diff_percent[130m]) >= 20
-          and on (slug, connectivity, browser, group, page)
-          changes(sitespeed_budget_run_timestamp_seconds[130m]) >= 2
+          and changes(sitespeed_budget_rule_timestamp_seconds[130m]) >= 2
+      - alert: PerformanceBudgetExceeded
+        expr: |
+          min_over_time(sitespeed_budget_diff_percent[70m]) >= 20
+          and present_over_time(sitespeed:budget_red:confirmed[70m])
         labels:
           severity: warning
         annotations:
-          summary: '{{ $labels.page }} is {{ $value | printf "%.0f" }} % over its {{ $labels.metric }} budget ({{ $labels.connectivity }})'
+          summary: '{{ $labels.page }} is at least {{ $value | printf "%.2f" }} % over its {{ $labels.metric }} budget ({{ $labels.connectivity }})'
           description: >-
-            The last three runs of {{ $labels.slug }} were all 20 % or more over
+            Three reported results of {{ $labels.slug }} were each 20 % or more over
             this budget. Open the dashboard, click the annotation of the first red
             run and compare its video with the last green one.
 

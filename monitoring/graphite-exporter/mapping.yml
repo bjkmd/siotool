@@ -24,6 +24,11 @@ mappings:
     match_type: regex
     name: 'sitespeed_budget_$8'
     labels: *budget_labels
+  # When the rule was last reported, as Unix time. Only rules with a diffPercent have it.
+  - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.budget\.([^.]+)\.([^.]+)\.([^.]+)\.([^.]+)\.timestamp$'
+    match_type: regex
+    name: sitespeed_budget_rule_timestamp_seconds
+    labels: *budget_labels
   # When the page was last reported, as Unix time.
   - match: '^[^.]+\.[^.]+\.([^.]+)\.pageSummary\.([^.]+)\.([^.]+)\.budget\.([^.]+)\.([^.]+)\.run\.timestamp$'
     match_type: regex

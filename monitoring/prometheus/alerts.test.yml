@@ -2,144 +2,271 @@
 #
 #   promtool test rules monitoring/prometheus/alerts.test.yml
 #
-# One sample per 15 minutes, so an hourly test run is four equal samples.
+# The budget tests use the real timing: Prometheus scrapes every 15 s and
+# evaluates every 30 s, and the exporter repeats a result until the next run
+# or for 90 minutes. Run times are minutes from the start of the test.
 # `_` is a missing sample, `stale` ends a series like an expired exporter sample.
 rule_files:
   - alerts.yml
 
-evaluation_interval: 15m
+evaluation_interval: 30s
 
 tests:
-  # Runs are hourly, so a result is four equal samples; every run brings a new
-  # run timestamp (1, 2, 3 ... stand in for the Unix times).
-  - name: three red runs in a row alert, and a green fourth run ends it
-    interval: 15m
+  - name: three red runs alert with their labels and annotations
+    interval: 15s
     input_series:
-      # green at 0:00, red at 1:00, 2:00 and 3:00, green again at 4:00
-      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="cart", metric="LCP"}'
-        values: '-10x3 40x11 -10x8'
-      - series: 'sitespeed_budget_run_timestamp_seconds{slug="shop", connectivity="4g", page="cart"}'
-        values: '1x3 2x3 3x3 4x3 5x3 6x3'
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '35x239 40x239 35x20'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '1000000x239 1003600x239 1007200x20'
     alert_rule_test:
-      - eval_time: 2h45m # two red runs so far
+      - eval_time: 119m
         alertname: PerformanceBudgetExceeded
         exp_alerts: []
-      - eval_time: 3h # the third red run has reported
+      - eval_time: 120m
         alertname: PerformanceBudgetExceeded
         exp_alerts:
           - exp_labels:
               severity: warning
               slug: shop
               connectivity: 4g
+              browser: chrome
+              group: shop_example
               page: cart
+              type: timings
               metric: LCP
             exp_annotations:
-              summary: cart is 40 % over its LCP budget (4g)
+              summary: cart is at least 35.00 % over its LCP budget (4g)
               description: >-
-                The last three runs of shop were all 20 % or more over
-                this budget. Open the dashboard, click the annotation of the first red
-                run and compare its video with the last green one.
-      - eval_time: 4h
-        alertname: PerformanceBudgetExceeded
-        exp_alerts: []
-
-  - name: exactly 20 % over budget is red on the dashboard and counts for the alert
-    interval: 15m
-    input_series:
-      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="cart", metric="LCP"}'
-        values: '20x16'
-      - series: 'sitespeed_budget_run_timestamp_seconds{slug="shop", connectivity="4g", page="cart"}'
-        values: '1x3 2x3 3x3 4x3'
-    alert_rule_test:
-      - eval_time: 2h
-        alertname: PerformanceBudgetExceeded
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              slug: shop
-              connectivity: 4g
-              page: cart
-              metric: LCP
-            exp_annotations:
-              summary: cart is 20 % over its LCP budget (4g)
-              description: >-
-                The last three runs of shop were all 20 % or more over
+                Three reported results of shop were each 20 % or more over
                 this budget. Open the dashboard, click the annotation of the first red
                 run and compare its video with the last green one.
 
-  - name: one red run, or a page that is over budget but not red, does not alert
-    interval: 15m
+  - name: a green result before the red ones delays the alert until it leaves the window
+    interval: 15s
+    # green at 7, red at 67, 127 and 187, 19 % at 247, red again at 307
     input_series:
-      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="home", metric="LCP"}'
-        values: '-10x3 40x3 -10x16'
-      - series: 'sitespeed_budget_run_timestamp_seconds{slug="shop", connectivity="4g", page="home"}'
-        values: '1x3 2x3 3x3 4x3 5x3 6x3'
-      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="product", metric="LCP"}'
-        values: '15x24'
-      - series: 'sitespeed_budget_run_timestamp_seconds{slug="shop", connectivity="4g", page="product"}'
-        values: '1x3 2x3 3x3 4x3 5x3 6x3'
-    alert_rule_test:
-      - eval_time: 2h
-        alertname: PerformanceBudgetExceeded
-        exp_alerts: []
-      - eval_time: 4h
-        alertname: PerformanceBudgetExceeded
-        exp_alerts: []
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '_x28 0x239 20x239 40x239 90x239 19x239 35x44'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '_x28 1000420x239 1004020x239 1007620x239 1011220x239 1014820x239 1018420x44'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 187m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 196m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 197m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 246m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 247m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 307m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 318m
+        exp_samples:
+          - value: 0
 
-  - name: red runs followed by silence do not alert
-    interval: 15m
+  - name: exactly 20 % three times alerts
+    interval: 15s
+    # 20 % at 0, 60 and 120
     input_series:
-      # One red run at 1:00, then the page stops reporting and the result expires at 2:30.
-      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="cart", metric="LCP"}'
-        values: '-10x3 40x5 stale'
-      - series: 'sitespeed_budget_run_timestamp_seconds{slug="shop", connectivity="4g", page="cart"}'
-        values: '1x3 2x5 stale'
-      # Two red runs at 1:00 and 2:00, then the same.
-      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="home", metric="LCP"}'
-        values: '-10x3 40x9 stale'
-      - series: 'sitespeed_budget_run_timestamp_seconds{slug="shop", connectivity="4g", page="home"}'
-        values: '1x3 2x3 3x5 stale'
-    alert_rule_test:
-      - eval_time: 3h
-        alertname: PerformanceBudgetExceeded
-        exp_alerts: []
-      - eval_time: 3h30m
-        alertname: PerformanceBudgetExceeded
-        exp_alerts: []
-      - eval_time: 3h45m
-        alertname: PerformanceBudgetExceeded
-        exp_alerts: []
-      - eval_time: 5h
-        alertname: PerformanceBudgetExceeded
-        exp_alerts: []
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '20x480'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '1000000x239 1003600x239 1007200'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 60m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 119m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 120m
+        exp_samples:
+          - value: 1
 
-  - name: a missed run neither resets the alert nor counts as a red run
-    interval: 15m
+  - name: a rule that is new in the budget needs three runs of its own
+    interval: 15s
+    # the page ran at 0 and 60 without this rule; the rule is red at 120, 180 and 240
     input_series:
-      # red at 0:00, the 1:00 run is missing so the result expires at 1:30, red at 2:00 and 3:00
-      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", page="cart", metric="LCP"}'
-        values: '35x5 _ _ 35x8'
-      - series: 'sitespeed_budget_run_timestamp_seconds{slug="shop", connectivity="4g", page="cart"}'
-        values: '1x5 _ _ 3x3 4x4'
-    alert_rule_test:
-      - eval_time: 2h30m # two red runs
-        alertname: PerformanceBudgetExceeded
-        exp_alerts: []
-      - eval_time: 3h # the third
-        alertname: PerformanceBudgetExceeded
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              slug: shop
-              connectivity: 4g
-              page: cart
-              metric: LCP
-            exp_annotations:
-              summary: cart is 35 % over its LCP budget (4g)
-              description: >-
-                The last three runs of shop were all 20 % or more over
-                this budget. Open the dashboard, click the annotation of the first red
-                run and compare its video with the last green one.
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '_x480 35x480'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '_x480 1007200x239 1010800x239 1014400'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 120m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 180m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 239m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 240m
+        exp_samples:
+          - value: 1
+
+  - name: one red result followed by runs without the rule does not alert
+    interval: 15s
+    # red at 0, then the rule is gone from the budget
+    input_series:
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '35x359 stale _x240'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '1000000x359 stale _x240'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 60m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 119m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 120m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 150m
+        exp_samples:
+          - value: 0
+
+  - name: a missed run keeps the alert firing
+    interval: 15s
+    # red at 0, 60 and 120, the 180 run is missing, red again at 240, 300 and 360
+    input_series:
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '35x839 stale _x119 35x480'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '1000000x239 1003600x239 1007200x359 stale _x119 1014400x239 1018000x239 1021600'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 120m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 200m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 215m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 240m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 255m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 345m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 360m
+        exp_samples:
+          - value: 1
+
+  - name: a missed run between red ones does not reset the count
+    interval: 15s
+    # red at 0 and 60, the 120 run is missing, red at 180 and 240
+    input_series:
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '35x599 stale _x119 35x240'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '1000000x239 1003600x359 stale _x119 1010800x239 1014400'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 160m
+        exp_samples:
+          - value: 0
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 180m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 195m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 240m
+        exp_samples:
+          - value: 1
+
+  - name: the alert ends after a long silence
+    interval: 15s
+    # red at 0, 60 and 120, then nothing: the last confirmation is at about 190,
+    # so the alert ends 70 minutes later
+    input_series:
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '35x839 stale _x204'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '1000000x239 1003600x239 1007200x359 stale _x204'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 120m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 210m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 259m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded", alertstate="firing"}) or vector(0)
+        eval_time: 261m
+        exp_samples:
+          - value: 0
+
+  - name: one rule cannot borrow confirmations or timestamp changes from a sibling
+    interval: 15s
+    input_series:
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '35x480'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="LCP"}'
+        values: '1000000x239 1003600x239 1007200'
+      - series: 'sitespeed_budget_diff_percent{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="FCP"}'
+        values: '_x480 40'
+      - series: 'sitespeed_budget_rule_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart", type="timings", metric="FCP"}'
+        values: '_x480 1007200'
+      - series: 'sitespeed_budget_run_timestamp_seconds{slug="shop", connectivity="4g", browser="chrome", group="shop_example", page="cart"}'
+        values: '1000000x239 1003600x239 1007200'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded",alertstate="firing",metric="LCP"}) or vector(0)
+        eval_time: 120m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PerformanceBudgetExceeded",alertstate="firing",metric="FCP"}) or vector(0)
+        eval_time: 120m
+        exp_samples:
+          - value: 0
 
   - name: a test that stops reporting is noticed
     interval: 15m
@@ -202,10 +329,10 @@ tests:
       - series: 'up{job="sitespeed", instance="graphite-exporter:9108"}'
         values: '1x1 0x10' # down from 0:10
     alert_rule_test:
-      - eval_time: 15m # seen down for the first time
+      - eval_time: 14m # down since 10m, not yet for 5 minutes
         alertname: PerformanceMetricsExporterDown
         exp_alerts: []
-      - eval_time: 30m
+      - eval_time: 15m
         alertname: PerformanceMetricsExporterDown
         exp_alerts:
           - exp_labels:

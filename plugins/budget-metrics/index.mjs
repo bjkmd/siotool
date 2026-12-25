@@ -24,7 +24,9 @@ const NAME = 'budgetmetrics';
  * Every page also gets `...budget.<browser>.<connectivity>.run.timestamp`, the
  * Unix time of the run. A value that is still within its budget looks the
  * same whether it is five minutes or five days old; the timestamp is what
- * tells a dashboard how fresh the picture is.
+ * tells a dashboard how fresh the picture is. A rule with a diffPercent also
+ * gets `...<type>.<metric>.timestamp`, the same time, so the alert can count
+ * the runs that reported that rule.
  *
  * Browser and connectivity are part of the data because the Graphite plugin
  * only adds them to the key for its own list of built in message types.
@@ -92,6 +94,15 @@ export default class BudgetMetricsPlugin {
         (sum, perMetric) => sum + Object.keys(perMetric).length,
         0
       );
+      // A rule with a percentage gets its own run time: the alert counts the
+      // runs that brought this rule, not the runs of the page.
+      for (const perMetric of Object.values(metrics)) {
+        for (const rule of Object.values(perMetric)) {
+          if (rule.diffPercent !== undefined) {
+            rule.timestamp = run.timestamp;
+          }
+        }
+      }
       published += 1;
       queue.postMessage(
         this.make(
